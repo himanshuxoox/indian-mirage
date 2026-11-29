@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.ipynb_checkpoints/
+.venv/
+
+# Data and outputs (never commit images, shards or real photos)
+data/test_photos/*
+!data/test_photos/README.md
+data/indicpixel*/
+*.tar
+outputs/
+models/
+*.onnx
+*.tflite
+
+# Secrets
+.env

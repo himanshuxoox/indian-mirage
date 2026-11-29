@@ -1,0 +1,10 @@
+# Core utilities and tests
+numpy
+pillow
+huggingface_hub
+pytest
+
+# Phase 0 baseline (CPU is fine for ~300 images)
+# PaddleOCR 3.x needs an inference engine installed first.
+paddlepaddle
+paddleocr>=3.0
