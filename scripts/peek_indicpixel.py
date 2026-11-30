@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Download one IndicPixel shard and look inside it (Phase 0 data check).
 
-IndicPixel (Hugging Face: Faizaniqbal/IndicOCR, Apache 2.0) is stored as
+IndicPixel (Hugging Face: Faizaniqbal/BhartiOCR, formerly Faizaniqbal/IndicOCR;
+gated, licence shown as "other" on the dataset card) is stored as
 WebDataset .tar shards. Each sample = a .webp image + a .json with the label
 in its "text" field. This script:
 
@@ -32,7 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from indian_mirage.charset import build_charset, coverage  # noqa: E402
 from indian_mirage.text import normalize  # noqa: E402
 
-REPO_ID = "Faizaniqbal/IndicOCR"
+REPO_ID = "Faizaniqbal/BhartiOCR"  # renamed from Faizaniqbal/IndicOCR
 
 
 def list_shards(language: str) -> list[str]:
@@ -102,7 +103,13 @@ def main(argv: Optional[list[str]] = None) -> int:
             print(f"No shards found under data/{args.language}/", file=sys.stderr)
             return 1
         print(f"{len(shards)} shards for {args.language}; first: {shards[0]}")
-        tar_path = download_shard(shards[args.shard_index])
+        try:
+            tar_path = download_shard(shards[args.shard_index])
+        except Exception as exc:
+            print(f"Download failed ({type(exc).__name__}). The dataset is gated: request access on\n"
+                  f"https://huggingface.co/datasets/{REPO_ID}, wait for approval, and set HF_TOKEN.",
+                  file=sys.stderr)
+            return 1
         print(f"Downloaded {tar_path} ({tar_path.stat().st_size / 1e6:.1f} MB)")
 
     from PIL import Image

@@ -18,9 +18,10 @@ v1.0 targets (Hindi + English, Devanagari + Latin):
 **Phase 0: setup and baseline** (in progress)
 
 - [x] Repo scaffold, CER/WER metrics, Devanagari + Latin charset (233 chars + CTC blank)
-- [ ] Peek at the IndicPixel Hindi shard, check charset coverage
-- [ ] Collect and label 100 real test photos
-- [ ] PaddleOCR baseline on synthetic lines and real photos
+- [x] Own synthetic Hindi line generator (Hindi Wikipedia + Noto Devanagari fonts)
+- [ ] PaddleOCR baseline on our synthetic lines
+- [ ] Collect and label 100 real test photos, then real-photo baseline
+- [ ] IndicPixel/BhartiOCR baseline (gated; access requested)
 
 Full roadmap: [docs/ROADMAP.md](docs/ROADMAP.md)
 
@@ -33,6 +34,7 @@ src/indian_mirage/
   metrics.py   Levenshtein, CER, WER, corpus (micro-averaged) scores
   layout.py    put OCR boxes in reading order
 scripts/
+  make_synthetic_lines.py  render Hindi text lines (Wikipedia or your text file) as image + .txt pairs
   peek_indicpixel.py    download one IndicPixel shard, save image + .txt pairs, report
   baseline_paddleocr.py run PaddleOCR on a labelled folder, write results.csv + summary.json
   init_labels.py        create empty .txt label files for new photos
@@ -46,15 +48,14 @@ tests/                  pytest suite
 
 ```bash
 pip install -r requirements.txt
-python -m pytest -q                       # 14 tests, no GPU needed
+python -m pytest -q                       # 16 tests, no GPU needed
 
-# 1. Synthetic Hindi lines from IndicPixel (one shard = 5,000 samples)
-python scripts/peek_indicpixel.py --language hindi --tier Line --n 300 \
-    --out data/indicpixel_hindi_lines
+# 1. Our own synthetic Hindi lines (needs Pillow with Raqm; fonts download into fonts/)
+python scripts/make_synthetic_lines.py --source wikipedia --n 300 --out data/synth_hindi_lines
 
 # 2. Baseline on those lines
-python scripts/baseline_paddleocr.py --images data/indicpixel_hindi_lines \
-    --lang hi --ocr-version PP-OCRv5 --out-dir outputs/baseline_synthetic
+python scripts/baseline_paddleocr.py --images data/synth_hindi_lines \
+    --lang hi --ocr-version PP-OCRv5 --out-dir outputs/baseline_synth_own
 
 # 3. Baseline on your real photos
 python scripts/init_labels.py data/test_photos   # then type the labels
@@ -68,7 +69,9 @@ PaddleOCR 3.x supports Hindi (`lang="hi"`) with PP-OCRv5 and PP-OCRv3, not PP-OC
 
 | Resource | Use | Licence |
 | --- | --- | --- |
-| [IndicPixel](https://huggingface.co/datasets/Faizaniqbal/IndicOCR) | Training data: 13.25M synthetic samples, 23 Indic languages | Apache 2.0 |
+| [Hindi Wikipedia](https://huggingface.co/datasets/wikimedia/wikipedia) (`20231101.hi`) | Text for our synthetic lines | CC BY-SA 3.0 |
+| Noto Sans / Serif Devanagari | Fonts for synthetic lines | SIL Open Font License |
+| [IndicPixel / BhartiOCR](https://huggingface.co/datasets/Faizaniqbal/BhartiOCR) | 13.25M synthetic samples, 23 Indic languages | Gated; GitHub says Apache 2.0, the HF card says "other": read the terms before training |
 | [IndicOCR](https://huggingface.co/bodhan-ai/indic-ocr) | Benchmark | Indic Open Model License v1.0 |
 | [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) | Phase 0 baseline, pretrained detector | Apache 2.0 |
 

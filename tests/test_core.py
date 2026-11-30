@@ -182,3 +182,47 @@ def test_init_labels(tmp_path):
     (tmp_path / "b.txt").write_text("done", encoding="utf-8")
     assert init_labels(tmp_path) == (1, 1)
     assert (tmp_path / "a.txt").read_text(encoding="utf-8") == ""
+
+
+# ---------- synthetic line generator ----------
+import os  # noqa: E402
+import random  # noqa: E402
+
+FONT_DIR = Path(os.environ.get("INDIAN_MIRAGE_FONTS", ROOT / "fonts"))
+HAVE_FONTS = (FONT_DIR / "NotoSansDevanagari-Regular.ttf").exists()
+
+
+def test_split_and_clean_lines():
+    from make_synthetic_lines import allowed_chars, collect_lines, is_clean, split_into_lines
+
+    rng = random.Random(0)
+    text = "दिल्ली भारत की राजधानी है। यहाँ बहुत लोग रहते हैं! Google ने फ़ोन बनाया।"
+    lines = list(split_into_lines(text, rng, 5, 30))
+    assert all(5 <= len(line) <= 30 for line in lines)
+    assert any(line.endswith("।") for line in lines)  # danda kept
+    allowed = allowed_chars()
+    assert is_clean("दिल्ली भारत की राजधानी है।", allowed)
+    assert not is_clean("Google ने फ़ोन बनाया।", allowed)    # English letters: no Latin glyphs
+    assert not is_clean("123 456", allowed)                 # not Devanagari enough
+    picked = collect_lines([text, text], 10, random.Random(0), 5, 30)
+    assert len(picked) == len(set(picked))                  # deduplicated
+    assert not any("Google" in line for line in picked)
+
+
+@pytest.mark.skipif(not HAVE_FONTS, reason="Noto Devanagari fonts not downloaded")
+def test_generator_end_to_end(tmp_path):
+    from PIL import features
+    if not features.check("raqm"):
+        pytest.skip("Pillow without Raqm")
+    from make_synthetic_lines import main
+
+    text_file = tmp_path / "hi.txt"
+    text_file.write_text("भारत एक विशाल देश है जहाँ अनेक भाषाएँ बोली जाती हैं। "
+                         "पुस्तकालय सुबह 9 बजे से शाम 6 बजे तक खुला रहता है।", encoding="utf-8")
+    out = tmp_path / "out"
+    assert main(["--source", "file", "--text-file", str(text_file), "--n", "5",
+                 "--out", str(out), "--fonts-dir", str(FONT_DIR)]) == 0
+    pngs = sorted(out.glob("*.png"))
+    assert pngs and len(pngs) == len(list(out.glob("*.txt")))
+    report = json.loads((out / "synth_report.json").read_text(encoding="utf-8"))
+    assert report["lines"] == len(pngs)

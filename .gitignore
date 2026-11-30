@@ -17,3 +17,6 @@ models/
 
 # Secrets
 .env
+
+# Downloaded fonts
+fonts/
