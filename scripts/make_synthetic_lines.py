@@ -67,9 +67,15 @@ def ensure_fonts(font_dir: Path) -> list[Path]:
 
 
 # ---------- text ----------
-def iter_wikipedia_texts() -> Iterator[str]:
+def iter_wikipedia_texts(seed: int = 0, buffer_size: int = 5000) -> Iterator[str]:
+    """Stream Hindi Wikipedia articles in shuffled order.
+
+    Without shuffling, the stream starts with the same few articles every time, so
+    the lines are repetitive (a run of puja mantras, for example).
+    """
     from datasets import load_dataset
-    for row in load_dataset(WIKI_DATASET, WIKI_CONFIG, split="train", streaming=True):
+    ds = load_dataset(WIKI_DATASET, WIKI_CONFIG, split="train", streaming=True)
+    for row in ds.shuffle(seed=seed, buffer_size=buffer_size):
         yield row["text"]
 
 
@@ -113,13 +119,18 @@ def split_into_lines(text: str, rng: random.Random, min_chars: int, max_chars: i
 
 
 def collect_lines(texts: Iterable[str], n: int, rng: random.Random,
-                  min_chars: int = 12, max_chars: int = 48) -> list[str]:
+                  min_chars: int = 12, max_chars: int = 48, max_per_text: int = 3) -> list[str]:
+    """Clean, unique lines, at most ``max_per_text`` from each article for variety."""
     allowed, seen, lines = allowed_chars(), set(), []
     for text in texts:
+        taken = 0
         for line in split_into_lines(text, rng, min_chars, max_chars):
+            if taken >= max_per_text:
+                break
             if line not in seen and is_clean(line, allowed):
                 seen.add(line)
                 lines.append(line)
+                taken += 1
                 if len(lines) >= n:
                     return lines
     return lines
@@ -167,6 +178,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--fonts-dir", type=Path, default=Path("fonts"))
     ap.add_argument("--min-chars", type=int, default=12)
     ap.add_argument("--max-chars", type=int, default=48)
+    ap.add_argument("--max-per-article", type=int, default=3, help="lines taken from one article/text line")
     ap.add_argument("--no-augment", action="store_true")
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args(argv)
@@ -180,9 +192,9 @@ def main(argv: Optional[list[str]] = None) -> int:
             ap.error("--source file needs --text-file")
         texts, source = iter_file_texts(args.text_file), str(args.text_file)
     else:
-        texts, source = iter_wikipedia_texts(), f"{WIKI_DATASET} ({WIKI_CONFIG}), CC BY-SA 3.0"
+        texts, source = iter_wikipedia_texts(args.seed), f"{WIKI_DATASET} ({WIKI_CONFIG}), CC BY-SA 3.0"
 
-    lines = collect_lines(texts, args.n, rng, args.min_chars, args.max_chars)
+    lines = collect_lines(texts, args.n, rng, args.min_chars, args.max_chars, args.max_per_article)
     if not lines:
         print("No clean lines found in the text source.", file=sys.stderr)
         return 1
@@ -200,6 +212,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "source": source,
         "mean_chars": round(sum(map(len, lines)) / len(lines), 1),
         "fonts": dict(font_counts),
+        "max_per_article": args.max_per_article,
         "augment": not args.no_augment,
         "seed": args.seed,
     }

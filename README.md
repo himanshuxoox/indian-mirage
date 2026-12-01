@@ -48,7 +48,7 @@ tests/                  pytest suite
 
 ```bash
 pip install -r requirements.txt
-python -m pytest -q                       # 16 tests, no GPU needed
+python -m pytest -q                       # 18 tests, no GPU needed
 
 # 1. Our own synthetic Hindi lines (needs Pillow with Raqm; fonts download into fonts/)
 python scripts/make_synthetic_lines.py --source wikipedia --n 300 --out data/synth_hindi_lines
@@ -64,6 +64,8 @@ python scripts/baseline_paddleocr.py --images data/test_photos \
 ```
 
 PaddleOCR 3.x supports Hindi (`lang="hi"`) with PP-OCRv5 and PP-OCRv3, not PP-OCRv6, so the baseline pins PP-OCRv5.
+
+The baseline runs with oneDNN off: PaddlePaddle 3.3 has a CPU bug where every prediction fails with `ConvertPirAttribute2RuntimeAttribute not support`. Crashed images are reported separately and never counted as CER, and the script exits with an error if every image fails.
 
 ## Data and licences
 

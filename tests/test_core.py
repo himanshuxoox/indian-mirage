@@ -122,19 +122,42 @@ def test_evaluate_with_fake_predictor(tmp_path):
     assert (tmp_path / "out" / "results.csv").exists()
 
 
-def test_evaluate_records_failures(tmp_path):
-    from baseline_paddleocr import evaluate, find_pairs
+def test_evaluate_failures_are_reported_not_scored(tmp_path):
+    from baseline_paddleocr import evaluate, find_pairs, write_outputs
+    from PIL import Image
+
+    for name in ("a", "b"):
+        Image.new("RGB", (8, 8)).save(tmp_path / f"{name}.png")
+        (tmp_path / f"{name}.txt").write_text("राम", encoding="utf-8")
+
+    def flaky(path):
+        if path.name == "a.png":
+            raise RuntimeError("engine crashed")
+        return "राम"
+
+    rows, score = evaluate(find_pairs(tmp_path), flaky)
+    assert rows[0]["error"].startswith("RuntimeError") and "cer" not in rows[0]
+    assert score.samples == 1 and score.cer == 0.0     # the crash does not count as CER 1.0
+    summary = write_outputs(rows, score, tmp_path / "out", {})
+    assert summary["failed_images"] == 1
+    assert summary["first_error"].startswith("RuntimeError: engine crashed")
+
+
+def test_main_exits_nonzero_when_every_image_fails(tmp_path, monkeypatch):
+    import baseline_paddleocr
     from PIL import Image
 
     Image.new("RGB", (8, 8)).save(tmp_path / "a.png")
     (tmp_path / "a.txt").write_text("राम", encoding="utf-8")
 
-    def broken(_):
-        raise RuntimeError("boom")
+    def broken_factory(*args, **kwargs):
+        def predict(_):
+            raise NotImplementedError("ConvertPirAttribute2RuntimeAttribute not support")
+        return predict
 
-    rows, score = evaluate(find_pairs(tmp_path), broken)
-    assert rows[0]["error"].startswith("RuntimeError")
-    assert rows[0]["cer"] == 1.0
+    monkeypatch.setattr(baseline_paddleocr, "make_paddle_predictor", broken_factory)
+    code = baseline_paddleocr.main(["--images", str(tmp_path), "--out-dir", str(tmp_path / "out")])
+    assert code == 2
 
 
 # ---------- IndicPixel shard reader ----------
@@ -206,6 +229,8 @@ def test_split_and_clean_lines():
     assert not is_clean("123 456", allowed)                 # not Devanagari enough
     picked = collect_lines([text, text], 10, random.Random(0), 5, 30)
     assert len(picked) == len(set(picked))                  # deduplicated
+    capped = collect_lines([text], 10, random.Random(0), 5, 30, max_per_text=1)
+    assert len(capped) == 1                                 # per-article cap
     assert not any("Google" in line for line in picked)
 
 

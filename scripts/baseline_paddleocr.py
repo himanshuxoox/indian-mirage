@@ -17,6 +17,13 @@ Example:
 
 Hindi (lang "hi") is supported by PP-OCRv5 and PP-OCRv3 in PaddleOCR 3.x, not
 PP-OCRv6, so PP-OCRv5 is the default here.
+
+oneDNN (MKL-DNN) is OFF by default: PaddlePaddle 3.3 has a CPU regression where every
+prediction fails with "ConvertPirAttribute2RuntimeAttribute not support". Pass
+--enable-mkldnn only on a Paddle version without that bug (3.2.x and earlier).
+
+Images whose prediction crashes are reported as failures and left out of CER/WER,
+so a broken engine can never pass for a model that reads nothing.
 """
 
 from __future__ import annotations
@@ -48,7 +55,8 @@ def find_pairs(folder: Path) -> list[tuple[Path, Optional[Path]]]:
     return pairs
 
 
-def make_paddle_predictor(lang: str, ocr_version: Optional[str], device: str) -> Callable[[Path], str]:
+def make_paddle_predictor(lang: str, ocr_version: Optional[str], device: str,
+                          enable_mkldnn: bool = False) -> Callable[[Path], str]:
     """Build a function image_path -> predicted text (lines in reading order)."""
     from paddleocr import PaddleOCR  # imported here so tests don't need paddle
 
@@ -58,6 +66,7 @@ def make_paddle_predictor(lang: str, ocr_version: Optional[str], device: str) ->
         use_doc_orientation_classify=False,
         use_doc_unwarping=False,
         use_textline_orientation=False,
+        enable_mkldnn=enable_mkldnn,
     )
     if ocr_version:
         kwargs["ocr_version"] = ocr_version
@@ -78,18 +87,22 @@ def make_paddle_predictor(lang: str, ocr_version: Optional[str], device: str) ->
 def evaluate(pairs: list[tuple[Path, Optional[Path]]],
              predict: Callable[[Path], str],
              drop_zero_width: bool = True) -> tuple[list[dict], CorpusScore]:
-    """Run ``predict`` on every image; score the ones that have ground truth."""
+    """Run ``predict`` on every image; score the ones that have ground truth.
+
+    A crash is recorded in the row's "error" and the image is NOT scored: CER must
+    measure what the model reads, not whether the engine ran.
+    """
     rows, score = [], CorpusScore()
     for img, gt in pairs:
         start = time.perf_counter()
         try:
             hyp_raw, error = predict(img), ""
         except Exception as exc:  # keep going, record the failure
-            hyp_raw, error = "", f"{type(exc).__name__}: {exc}"
+            hyp_raw, error = "", f"{type(exc).__name__}: {str(exc).strip()}"
         seconds = time.perf_counter() - start
         hyp = normalize(hyp_raw, drop_zero_width)
         row = {"file": img.name, "hypothesis": hyp, "seconds": round(seconds, 3), "error": error}
-        if gt is not None:
+        if gt is not None and not error:
             ref = normalize(gt.read_text(encoding="utf-8"), drop_zero_width)
             score.add(ref, hyp)
             row.update(reference=ref, cer=round(cer(ref, hyp), 4), wer=round(wer(ref, hyp), 4))
@@ -106,11 +119,13 @@ def write_outputs(rows: list[dict], score: CorpusScore, out_dir: Path, settings:
         writer.writerows(rows)
 
     timings = [r["seconds"] for r in rows if not r["error"]]
+    errors = [r["error"] for r in rows if r["error"]]
     summary = {
         **score.summary(),
         "images": len(rows),
         "labelled_images": score.samples,
-        "failed_images": sum(1 for r in rows if r["error"]),
+        "failed_images": len(errors),
+        "first_error": errors[0] if errors else None,
         "mean_seconds_per_image": round(sum(timings) / len(timings), 3) if timings else None,
         "settings": settings,
     }
@@ -127,6 +142,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--device", default="cpu", help="cpu or gpu:0")
     ap.add_argument("--limit", type=int, default=0, help="only the first N images (0 = all)")
     ap.add_argument("--keep-zero-width", action="store_true", help="score ZWJ/ZWNJ instead of dropping them")
+    ap.add_argument("--enable-mkldnn", action="store_true",
+                    help="use oneDNN on CPU (off by default: broken in PaddlePaddle 3.3)")
     args = ap.parse_args(argv)
 
     pairs = find_pairs(args.images)
@@ -137,10 +154,11 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 1
     print(f"{len(pairs)} images, {sum(gt is not None for _, gt in pairs)} with labels")
 
-    predict = make_paddle_predictor(args.lang, args.ocr_version or None, args.device)
+    predict = make_paddle_predictor(args.lang, args.ocr_version or None, args.device, args.enable_mkldnn)
     rows, score = evaluate(pairs, predict, drop_zero_width=not args.keep_zero_width)
     settings = {"engine": "PaddleOCR", "lang": args.lang, "ocr_version": args.ocr_version or "default",
-                "device": args.device, "drop_zero_width": not args.keep_zero_width}
+                "device": args.device, "enable_mkldnn": args.enable_mkldnn,
+                "drop_zero_width": not args.keep_zero_width}
     summary = write_outputs(rows, score, args.out_dir, settings)
 
     print(json.dumps({k: v for k, v in summary.items() if k != "settings"}, ensure_ascii=False, indent=2))
@@ -150,6 +168,15 @@ def main(argv: Optional[list[str]] = None) -> int:
         for r in worst:
             print(f"  {r['cer']:.3f}  {r['file']}")
     print(f"\nSaved {args.out_dir / 'results.csv'} and {args.out_dir / 'summary.json'}")
+
+    failed = summary["failed_images"]
+    if failed:
+        print(f"\nWARNING: {failed}/{len(rows)} images crashed and were not scored.\n"
+              f"First error: {summary['first_error']}", file=sys.stderr)
+    if failed == len(rows):
+        print("ERROR: every image failed, so there is no baseline. Fix the engine error above first.",
+              file=sys.stderr)
+        return 2
     return 0
 
 
