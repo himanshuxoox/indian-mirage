@@ -2,46 +2,94 @@
 
 This folder holds the **real-world test set**. It is the number that matters:
 a model can score 95% on synthetic lines and much lower on a phone photo.
-Photos stay on your machine (see `.gitignore`); only this README is committed.
+Photos and labels stay on your machine (see `.gitignore`); only this README is committed.
 
-## What to collect: 100 photos
+## Current set (v0, December 2026)
 
-| Type | Count | Examples |
+110 street photos from the free sample sets of **DataCluster Labs**
+("Hindi Text Data" and "Indian Signboard", phone photos taken in India in 2020–2021):
+
+| Prefix | Count | What |
 | --- | --- | --- |
-| Newspaper / printed page | 25 | Hindi newspaper column, magazine, book page |
-| Signboards | 25 | shop boards, road signs, railway/metro signs |
-| Menus, notices, posters | 25 | restaurant menu, society notice, pamphlet |
-| Mixed Hindi + English | 25 | bills, product labels, bilingual boards |
+| `shop_` | 62 | shop boards, clinic boards, posters, menus, notices (Hindi, some Marathi, some English) |
+| `sign_` | 48 | road and direction signs (Hindi + English, mostly Delhi NCR) |
 
-Shoot them like a normal user would: phone camera, some tilt, some shadow,
-not perfectly flat. Variety beats perfection.
+Credit: photos by DataCluster Labs (datacluster.ai). **Use them only as a private test set**:
+do not commit them, do not upload them publicly, do not train on them. Some DataCluster
+samples are licensed CC BY-NC-ND 4.0 with "no training of commercial models", so this
+is the safe reading.
 
-**Never photograph:** KYC documents, cheques, passbooks, ID cards, anything with
-a real person's name, account number or address, or anything from the office.
+What was left out of the 300 downloaded photos: duplicates, near-duplicates, Tamil
+signboards (kept aside for the Tamil phase), Punjabi, photos too blurred or too far
+to read, a private person's visiting card, a residence sign with a house address, and
+local election posters with candidates' photos. Number plates, a bystander, a bank
+account number and photographer watermarks were cropped out. EXIF (including GPS)
+is stripped from every file.
 
-## File naming
-
-`<type>_<number>.jpg` + a same-name `.txt`:
+### Files
 
 ```
-news_001.jpg   news_001.txt
-sign_014.jpg   sign_014.txt
-menu_003.jpg   menu_003.txt
-mixed_020.jpg  mixed_020.txt
+shop_001.jpg  shop_001.txt      # image + ground truth
+...
+manifest.csv                    # name, source file, rotation, crop, size, note to check
+labels_draft.jsonl              # the draft labels the set was built from
+skipped.csv                     # source photos that were left out and why
 ```
 
-Run `python scripts/init_labels.py data/test_photos` to create the empty `.txt` files.
+The images are resized so the long side is at most 2560 px.
+
+### Rebuild
+
+```bash
+python scripts/build_test_set.py \
+    --src-root "C:/Users/<you>/Downloads/hindi_text_sample_100" \
+    --labels data/test_photos/labels_draft.jsonl --out data/test_photos
+```
+
+Existing `.txt` files are never overwritten (your corrections are safe) unless you pass `--force`.
+
+## Checking the draft labels
+
+The labels were drafted by reading each photo, **not** with an OCR engine, so the
+benchmark is not biased towards any model. They still need one human pass:
+
+1. Open `manifest.csv` and start with the rows that have a note (things like
+   "check धनन्जय", "address line guessed").
+2. Open the `.jpg` and its `.txt` side by side and fix anything wrong in the `.txt`.
+3. If a photo is hopeless, delete both files and its line in the manifest.
 
 ## How to write a label
 
 1. Type **exactly** what is printed: same spelling, same matras, same numbers,
-   even if the sign has a spelling mistake.
+   even if the sign has a spelling mistake. Devanagari digits stay Devanagari (`१५`).
 2. One visual line of text per line in the `.txt`, top to bottom, left to right.
-3. Keep English as English and Hindi in Devanagari. Do not transliterate.
-4. Skip text you cannot read yourself (too small or blurred). If the whole photo
-   is unreadable, delete it and take another.
-5. Use a Hindi keyboard (Google Indic Keyboard / Gboard Hindi) so matras go in
+3. Keep English as English and Hindi/Marathi in Devanagari. Do not transliterate.
+4. Skip text you cannot read yourself (too small or blurred), text cut off by the
+   photo edge in the middle of a line, and scripts other than Devanagari and Latin
+   (Urdu, Gurmukhi, Tamil). Words partly hidden by leaves are written in full only
+   if you can still read them with confidence.
+5. Camera watermarks and timestamps printed on the photo ("2021.03.05 20:16") are
+   real text in the image, so they are labelled.
+6. Use a Hindi keyboard (Google Indic Keyboard / Gboard Hindi) so matras go in
    the right Unicode order. Save as UTF-8.
 
 The scoring script normalises Unicode (NFC), drops ZWJ/ZWNJ and collapses spaces,
 so you do not need to worry about invisible characters or double spaces.
+
+## How it is scored
+
+* **CER / WER**: lines are compared in reading order.
+* **Bag F1** (order-free): words are matched as a set, ignoring order. On a street
+  photo, two boards side by side can be read in either order and both are right,
+  so bag F1 is the fairer number for scene text. It also shows when a model reads
+  text we skipped (lower precision).
+
+## Adding your own photos later
+
+Shoot them like a normal user would: phone camera, some tilt, some shadow,
+not perfectly flat. Name them `<type>_<number>.jpg` (for example `news_001.jpg`,
+`menu_003.jpg`) with a same-name `.txt`; `python scripts/init_labels.py data/test_photos`
+creates empty `.txt` files for new images.
+
+**Never photograph:** KYC documents, cheques, passbooks, ID cards, anything with
+a real person's name, account number or address, or anything from the office.

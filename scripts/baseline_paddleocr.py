@@ -39,17 +39,21 @@ from typing import Callable, Optional
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from indian_mirage.layout import reading_order  # noqa: E402
-from indian_mirage.metrics import CorpusScore, cer, wer  # noqa: E402
+from indian_mirage.metrics import CorpusScore, cer, wer, word_bag_f1  # noqa: E402
 from indian_mirage.text import normalize  # noqa: E402
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 
 
 def find_pairs(folder: Path) -> list[tuple[Path, Optional[Path]]]:
-    """(image, ground_truth_txt or None) for every image in ``folder``, sorted."""
+    """(image, ground_truth_txt or None) for every image in ``folder``, sorted.
+
+    Looks in subfolders too, because Kaggle sometimes nests an uploaded folder
+    one level down (/kaggle/input/<dataset>/<folder>/...).
+    """
     pairs = []
-    for img in sorted(folder.iterdir()):
-        if img.suffix.lower() in IMAGE_EXTS:
+    for img in sorted(folder.rglob("*")):
+        if img.is_file() and img.suffix.lower() in IMAGE_EXTS:
             gt = img.with_suffix(".txt")
             pairs.append((img, gt if gt.exists() else None))
     return pairs
@@ -105,14 +109,15 @@ def evaluate(pairs: list[tuple[Path, Optional[Path]]],
         if gt is not None and not error:
             ref = normalize(gt.read_text(encoding="utf-8"), drop_zero_width)
             score.add(ref, hyp)
-            row.update(reference=ref, cer=round(cer(ref, hyp), 4), wer=round(wer(ref, hyp), 4))
+            row.update(reference=ref, cer=round(cer(ref, hyp), 4), wer=round(wer(ref, hyp), 4),
+                       bag_f1=round(word_bag_f1(ref, hyp), 4))
         rows.append(row)
     return rows, score
 
 
 def write_outputs(rows: list[dict], score: CorpusScore, out_dir: Path, settings: dict) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
-    fields = ["file", "cer", "wer", "seconds", "reference", "hypothesis", "error"]
+    fields = ["file", "cer", "wer", "bag_f1", "seconds", "reference", "hypothesis", "error"]
     with open(out_dir / "results.csv", "w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
         writer.writeheader()

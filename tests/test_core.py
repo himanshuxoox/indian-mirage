@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from indian_mirage.charset import BLANK, build_charset, coverage, load_charset, save_charset  # noqa: E402
 from indian_mirage.layout import reading_order  # noqa: E402
-from indian_mirage.metrics import CorpusScore, cer, levenshtein, wer  # noqa: E402
+from indian_mirage.metrics import CorpusScore, cer, levenshtein, wer, word_bag_f1, word_bag_matches  # noqa: E402
 from indian_mirage.text import normalize  # noqa: E402
 
 
@@ -40,6 +40,27 @@ def test_wer_and_corpus_micro_average():
     assert score.cer == pytest.approx(2 / 6)  # micro, not mean of 0 and 1
     assert score.summary()["samples"] == 2
     assert score.summary()["exact_match_rate"] == 0.5
+
+
+def test_word_bag_ignores_order():
+    ref = "राम मेडिकल स्टोर\nMob. 98765"
+    swapped = "Mob. 98765 राम मेडिकल स्टोर"
+    assert word_bag_matches(ref, swapped) == (5, 5, 5)
+    assert word_bag_f1(ref, swapped) == pytest.approx(1.0)
+    assert wer(ref, swapped) > 0  # WER does punish the order
+
+
+def test_word_bag_counts_repeats_once_each():
+    # reference has "दवा" once; predicting it twice must not count twice
+    matched, n_ref, n_hyp = word_bag_matches("दवा दुकान", "दवा दवा")
+    assert (matched, n_ref, n_hyp) == (1, 2, 2)
+    score = CorpusScore()
+    score.add("दवा दुकान", "दवा दवा")
+    score.add("सेक्टर 28", "सेक्टर 28 Sector 28")
+    assert score.bag_recall == pytest.approx(3 / 4)
+    assert score.bag_precision == pytest.approx(3 / 6)
+    summary = score.summary()
+    assert summary["bag_f1"] == pytest.approx(round(2 * 0.5 * 0.75 / 1.25, 4))
 
 
 def test_empty_reference():
@@ -251,3 +272,66 @@ def test_generator_end_to_end(tmp_path):
     assert pngs and len(pngs) == len(list(out.glob("*.txt")))
     report = json.loads((out / "synth_report.json").read_text(encoding="utf-8"))
     assert report["lines"] == len(pngs)
+
+
+# ---------- real-photo test set builder ----------
+def _fake_photo(path, size=(400, 200), orientation=6):
+    from PIL import Image
+    path.parent.mkdir(parents=True, exist_ok=True)
+    exif = Image.Exif()
+    exif[274] = orientation                          # "rotate 90 CW to view"
+    exif[0x8825] = {1: "N", 2: (28.0, 36.0, 0.0)}    # GPS block, must not survive
+    Image.new("RGB", size, "white").save(path, exif=exif)
+
+
+def test_build_test_set_rotates_crops_and_strips_exif(tmp_path):
+    from PIL import Image
+    import build_test_set as bts
+
+    src_root = tmp_path / "src"
+    _fake_photo(src_root / "board" / "photo (1).jpg")
+    labels = tmp_path / "labels.jsonl"
+    labels.write_text(json.dumps({
+        "name": "sign_001", "source": "board/photo (1).jpg", "rotate": 90, "crop": [0, 0, 1, 0.5],
+        "text": "पेड़ पौधे  मत करो नष्ट\n\nPlant trees", "note": "check",
+    }, ensure_ascii=False) + "\n", encoding="utf-8")
+    out = tmp_path / "out"
+
+    result = bts.build(bts.load_entries(labels), src_root, out, max_side=300)
+    assert result == {"written": 1, "labels_kept": 0, "missing_sources": []}
+    img = Image.open(out / "sign_001.jpg")
+    # 400x200 + EXIF orientation 6 -> 200x400, rotate 90 -> 400x200, crop half -> 400x100, shrink -> 300x75
+    assert img.size == (300, 75)
+    assert len(img.getexif()) == 0
+    assert (out / "sign_001.txt").read_text(encoding="utf-8") == "पेड़ पौधे मत करो नष्ट\nPlant trees\n"
+    assert "board/photo (1).jpg" in (out / "manifest.csv").read_text(encoding="utf-8")
+
+
+def test_build_test_set_keeps_hand_corrected_labels(tmp_path):
+    import build_test_set as bts
+
+    _fake_photo(tmp_path / "src" / "a.jpg", orientation=1)
+    labels = tmp_path / "labels.jsonl"
+    labels.write_text(json.dumps({"name": "shop_001", "source": "a.jpg", "text": "draft"}) + "\n", encoding="utf-8")
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "shop_001.txt").write_text("corrected by hand\n", encoding="utf-8")
+
+    result = bts.build(bts.load_entries(labels), tmp_path / "src", out)
+    assert result["labels_kept"] == 1
+    assert (out / "shop_001.txt").read_text(encoding="utf-8") == "corrected by hand\n"
+    bts.build(bts.load_entries(labels), tmp_path / "src", out, force=True)
+    assert (out / "shop_001.txt").read_text(encoding="utf-8") == "draft\n"
+
+
+def test_build_test_set_rejects_bad_entries(tmp_path):
+    import build_test_set as bts
+
+    labels = tmp_path / "labels.jsonl"
+    labels.write_text(json.dumps({"name": "x", "source": "a.jpg", "text": "t", "rotate": 45}) + "\n")
+    with pytest.raises(ValueError, match="rotate"):
+        bts.load_entries(labels)
+    labels.write_text(json.dumps({"name": "x", "source": "a.jpg", "text": "t"}) + "\n" +
+                      json.dumps({"name": "x", "source": "b.jpg", "text": "t"}) + "\n")
+    with pytest.raises(ValueError, match="duplicate"):
+        bts.load_entries(labels)
