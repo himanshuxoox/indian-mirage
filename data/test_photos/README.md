@@ -57,7 +57,11 @@ benchmark is not biased towards any model.
   zoom against the original photos; 20 labels were corrected. Those rows have a date
   in the `checked` column of `manifest.csv`. The three blurry readings were then
   confirmed by Himanshu: shop_001 जुता, shop_021 सौंवली, shop_051 खरारी.
-* The other 83 photos have not had a second look yet.
+* Later the same day the other 83 photos were checked the same way; 28 labels were
+  corrected (mostly separate sign panels split into their own lines, and spellings
+  exactly as printed, such as नौएडा, रोड़, ऊँचाई). Five blurry readings were then
+  confirmed by Himanshu: shop_042 गेट, shop_047 वैल्डिंग (as painted), sign_026 हुडा,
+  sign_030 पौघे (as painted), sign_043 Northcap.
 
 To check a photo: open `manifest.csv` in Excel (it is saved as UTF-8 with a BOM, so
 Hindi shows correctly), open the `.jpg` and its `.txt` side by side, and fix the `.txt`.
