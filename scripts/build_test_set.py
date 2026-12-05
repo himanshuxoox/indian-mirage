@@ -13,6 +13,7 @@ Each line of the labels file (JSON Lines) describes one test photo:
     text    the ground truth, one physical line per line, reading order top-to-bottom,
             left-to-right
     note    free text for the person checking the label
+    checked optional date when a person checked the label against the photo
 
 For every photo the script:
   * applies the EXIF orientation, then ``rotate`` and ``crop``
@@ -20,7 +21,8 @@ For every photo the script:
   * saves it as JPEG **without EXIF** (DataCluster photos can carry GPS coordinates)
   * writes the label as <name>.txt (Unicode NFC), unless that .txt already exists
     (so your hand corrections are never overwritten; use --force to rebuild them)
-  * adds a row to manifest.csv (name, source, rotate, crop, size, note)
+  * adds a row to manifest.csv (name, source, rotate, crop, size, checked, note), saved as
+    UTF-8 with a BOM so Excel shows the Hindi text instead of garbled characters
 
 The originals are only read, never changed.
 
@@ -107,10 +109,12 @@ def build(entries: list[dict], src_root: Path, out_dir: Path, max_side: int = 25
         manifest.append({
             "name": entry["name"], "source": entry["source"], "rotate": entry["rotate"],
             "crop": json.dumps(entry.get("crop")) if entry.get("crop") else "",
-            "width": im.width, "height": im.height, "note": entry.get("note", ""),
+            "width": im.width, "height": im.height, "checked": entry.get("checked", ""),
+            "note": entry.get("note", ""),
         })
-    with open(out_dir / "manifest.csv", "w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=["name", "source", "rotate", "crop", "width", "height", "note"])
+    # utf-8-sig = UTF-8 with a BOM: without it Excel reads the file as ANSI and Hindi turns into "à¤..."
+    with open(out_dir / "manifest.csv", "w", newline="", encoding="utf-8-sig") as f:
+        writer = csv.DictWriter(f, fieldnames=["name", "source", "rotate", "crop", "width", "height", "checked", "note"])
         writer.writeheader()
         writer.writerows(manifest)
     return {"written": len(manifest), "labels_kept": kept_labels, "missing_sources": missing}

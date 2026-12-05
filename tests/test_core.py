@@ -385,7 +385,9 @@ def test_build_test_set_rotates_crops_and_strips_exif(tmp_path):
     assert img.size == (300, 75)
     assert len(img.getexif()) == 0
     assert (out / "sign_001.txt").read_text(encoding="utf-8") == "पेड़ पौधे मत करो नष्ट\nPlant trees\n"
-    assert "board/photo (1).jpg" in (out / "manifest.csv").read_text(encoding="utf-8")
+    manifest = (out / "manifest.csv").read_bytes()
+    assert manifest.startswith(b"\xef\xbb\xbf")  # BOM, so Excel shows Hindi correctly
+    assert "board/photo (1).jpg" in manifest.decode("utf-8-sig")
 
 
 def test_build_test_set_keeps_hand_corrected_labels(tmp_path):

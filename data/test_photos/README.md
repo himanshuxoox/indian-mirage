@@ -51,12 +51,17 @@ Existing `.txt` files are never overwritten (your corrections are safe) unless y
 ## Checking the draft labels
 
 The labels were drafted by reading each photo, **not** with an OCR engine, so the
-benchmark is not biased towards any model. They still need one human pass:
+benchmark is not biased towards any model.
 
-1. Open `manifest.csv` and start with the rows that have a note (things like
-   "check धनन्जय", "address line guessed").
-2. Open the `.jpg` and its `.txt` side by side and fix anything wrong in the `.txt`.
-3. If a photo is hopeless, delete both files and its line in the manifest.
+* 2026-12-05: the 27 photos whose note said check, guess or blurry were checked at
+  zoom against the original photos; 20 labels were corrected. Those rows have a date
+  in the `checked` column of `manifest.csv`. The three blurry readings were then
+  confirmed by Himanshu: shop_001 जुता, shop_021 सौंवली, shop_051 खरारी.
+* The other 83 photos have not had a second look yet.
+
+To check a photo: open `manifest.csv` in Excel (it is saved as UTF-8 with a BOM, so
+Hindi shows correctly), open the `.jpg` and its `.txt` side by side, and fix the `.txt`.
+If a photo is hopeless, delete both files and its line in the manifest.
 
 ## How to write a label
 
@@ -64,13 +69,15 @@ benchmark is not biased towards any model. They still need one human pass:
    even if the sign has a spelling mistake. Devanagari digits stay Devanagari (`१५`).
 2. One visual line of text per line in the `.txt`, top to bottom, left to right.
 3. Keep English as English and Hindi/Marathi in Devanagari. Do not transliterate.
-4. Skip text you cannot read yourself (too small or blurred), text cut off by the
+4. Text on separate panels or columns goes on separate lines, even if it sits at the
+   same height.
+5. Skip text you cannot read yourself (too small or blurred), text cut off by the
    photo edge in the middle of a line, and scripts other than Devanagari and Latin
    (Urdu, Gurmukhi, Tamil). Words partly hidden by leaves are written in full only
    if you can still read them with confidence.
-5. Camera watermarks and timestamps printed on the photo ("2021.03.05 20:16") are
+6. Camera watermarks and timestamps printed on the photo ("2021.03.05 20:16") are
    real text in the image, so they are labelled.
-6. Use a Hindi keyboard (Google Indic Keyboard / Gboard Hindi) so matras go in
+7. Use a Hindi keyboard (Google Indic Keyboard / Gboard Hindi) so matras go in
    the right Unicode order. Save as UTF-8.
 
 The scoring script normalises Unicode (NFC), drops ZWJ/ZWNJ and collapses spaces,
