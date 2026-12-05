@@ -14,7 +14,8 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from indian_mirage.charset import BLANK, build_charset, coverage, load_charset, save_charset  # noqa: E402
 from indian_mirage.layout import reading_order  # noqa: E402
-from indian_mirage.metrics import CorpusScore, cer, levenshtein, wer, word_bag_f1, word_bag_matches  # noqa: E402
+from indian_mirage.metrics import (CorpusScore, cer, levenshtein, matched_cer, matched_line_edits,  # noqa: E402
+                                  wer, word_bag_f1, word_bag_matches)
 from indian_mirage.text import normalize  # noqa: E402
 
 
@@ -61,6 +62,65 @@ def test_word_bag_counts_repeats_once_each():
     assert score.bag_precision == pytest.approx(3 / 6)
     summary = score.summary()
     assert summary["bag_f1"] == pytest.approx(round(2 * 0.5 * 0.75 / 1.25, 4))
+
+
+def test_matched_cer_ignores_unlabelled_text():
+    line = "जिलाधिकारी आवास"
+    hyp = "Call: 9135025597 LITTLE ANGEL Play Group जिलाधिकारी आवास"
+    assert matched_line_edits([line], hyp) == (0, len(line))
+    assert matched_cer([line], hyp) == 0.0
+    assert cer(line, hyp) > 1.0  # plain CER is dominated by the poster text
+
+
+def test_matched_cer_ignores_order_between_lines():
+    lines = ["न्यू फ्रेन्डस कॉलोनी", "New Friends Colony"]
+    assert matched_cer(lines, "New Friends Colony न्यू फ्रेन्डस कॉलोनी") == 0.0
+
+
+def test_matched_cer_counts_real_mistakes():
+    line = "पेड़ पौधे मत करो नष्ट"
+    hyp = "पेड पोधे मत करो न्ट"   # nukta dropped, ौ->ो, ष dropped
+    assert matched_line_edits([line], hyp) == (3, len(line))
+    assert levenshtein(line, hyp) == 3
+
+
+def test_matched_cer_handles_merged_words():
+    # "मे होगा" read as one word: the window may have one word fewer than the line
+    assert matched_line_edits(["मे होगा कष्ट"], "मेहोगा कष्ट") == (1, len("मे होगा कष्ट"))
+
+
+def test_matched_cer_uses_each_predicted_word_once():
+    lines = ["सेक्टर 28", "सेक्टर 28"]
+    edits, chars = matched_line_edits(lines, "सेक्टर 28")
+    assert chars == 2 * len("सेक्टर 28")
+    assert edits == len("सेक्टर 28")  # second line has nothing left to match: fully missed
+
+
+def test_matched_cer_missed_lines_and_empty_prediction():
+    assert matched_line_edits(["abc def", "gh"], "") == (9, 9)
+    assert matched_line_edits(["abc def"], "zzzzzzzzzzzzzzzzzzzz") == (7, 7)
+    assert matched_line_edits([], "anything") == (0, 0)
+    assert matched_cer([], "anything") == 0.0
+
+
+def test_prefix_edit_distances_match_levenshtein():
+    import random
+    from indian_mirage.metrics import _prefix_edit_distances
+    rng = random.Random(0)
+    alphabet = "कखगमरा्ि ab"
+    for _ in range(200):
+        ref = "".join(rng.choice(alphabet) for _ in range(rng.randint(1, 12)))
+        text = "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 20)))
+        assert _prefix_edit_distances(ref, text) == [levenshtein(ref, text[:j]) for j in range(len(text) + 1)]
+
+
+def test_corpus_score_reports_matched_cer():
+    score = CorpusScore()
+    score.add("सेक्टर 28 Sector 28", "Sector 28 poster text सेक्टर 28", ref_lines=["सेक्टर 28", "Sector 28"])
+    score.add("राम", "राम")  # no lines given: whole reference is one line
+    summary = score.summary()
+    assert summary["matched_cer"] == 0.0
+    assert summary["cer"] > 0.5
 
 
 def test_empty_reference():
@@ -162,6 +222,20 @@ def test_evaluate_failures_are_reported_not_scored(tmp_path):
     summary = write_outputs(rows, score, tmp_path / "out", {})
     assert summary["failed_images"] == 1
     assert summary["first_error"].startswith("RuntimeError: engine crashed")
+
+
+def test_evaluate_scores_matched_cer_per_label_line(tmp_path):
+    from baseline_paddleocr import evaluate
+    from PIL import Image
+
+    Image.new("RGB", (8, 8)).save(tmp_path / "sign.png")
+    (tmp_path / "sign.txt").write_text("नेहरू प्लेस\nNehru Place\n", encoding="utf-8")
+    rows, score = evaluate([(tmp_path / "sign.png", tmp_path / "sign.txt")],
+                           lambda _: "Nehru Place SPEED LIMIT नेहरू प्लेस")
+    assert rows[0]["reference"] == "नेहरू प्लेस Nehru Place"
+    assert rows[0]["matched_cer"] == 0.0
+    assert rows[0]["cer"] > 0
+    assert score.summary()["matched_cer"] == 0.0
 
 
 def test_main_exits_nonzero_when_every_image_fails(tmp_path, monkeypatch):

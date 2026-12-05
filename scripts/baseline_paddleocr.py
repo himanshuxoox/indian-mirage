@@ -39,7 +39,7 @@ from typing import Callable, Optional
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from indian_mirage.layout import reading_order  # noqa: E402
-from indian_mirage.metrics import CorpusScore, cer, wer, word_bag_f1  # noqa: E402
+from indian_mirage.metrics import CorpusScore, cer, matched_cer, wer, word_bag_f1  # noqa: E402
 from indian_mirage.text import normalize  # noqa: E402
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
@@ -127,9 +127,13 @@ def evaluate(pairs: list[tuple[Path, Optional[Path]]],
         hyp = normalize(hyp_raw, drop_zero_width)
         row = {"file": img.name, "hypothesis": hyp, "seconds": round(seconds, 3), "error": error}
         if gt is not None and not error:
-            ref = normalize(gt.read_text(encoding="utf-8"), drop_zero_width)
-            score.add(ref, hyp)
-            row.update(reference=ref, cer=round(cer(ref, hyp), 4), wer=round(wer(ref, hyp), 4),
+            # keep the label's lines: the matched CER compares line by line
+            ref_lines = [line for line in (normalize(raw_line, drop_zero_width)
+                                           for raw_line in gt.read_text(encoding="utf-8").splitlines()) if line]
+            ref = " ".join(ref_lines)
+            score.add(ref, hyp, ref_lines=ref_lines)
+            row.update(reference=ref, matched_cer=round(matched_cer(ref_lines, hyp), 4),
+                       cer=round(cer(ref, hyp), 4), wer=round(wer(ref, hyp), 4),
                        bag_f1=round(word_bag_f1(ref, hyp), 4))
         rows.append(row)
         if progress_every and (len(rows) % progress_every == 0 or len(rows) == len(pairs)):
@@ -139,7 +143,7 @@ def evaluate(pairs: list[tuple[Path, Optional[Path]]],
 
 def write_outputs(rows: list[dict], score: CorpusScore, out_dir: Path, settings: dict) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
-    fields = ["file", "cer", "wer", "bag_f1", "seconds", "reference", "hypothesis", "error"]
+    fields = ["file", "matched_cer", "cer", "wer", "bag_f1", "seconds", "reference", "hypothesis", "error"]
     with open(out_dir / "results.csv", "w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
         writer.writeheader()
@@ -193,11 +197,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     summary = write_outputs(rows, score, args.out_dir, settings)
 
     print(json.dumps({k: v for k, v in summary.items() if k != "settings"}, ensure_ascii=False, indent=2))
-    worst = sorted((r for r in rows if "cer" in r), key=lambda r: r["cer"], reverse=True)[:10]
+    worst = sorted((r for r in rows if "matched_cer" in r), key=lambda r: r["matched_cer"], reverse=True)[:10]
     if worst:
-        print("\nWorst 10 by CER:")
+        print("\nWorst 10 by matched CER (plain CER in brackets):")
         for r in worst:
-            print(f"  {r['cer']:.3f}  {r['file']}")
+            print(f"  {r['matched_cer']:.3f}  ({r['cer']:.3f})  {r['file']}")
     print(f"\nSaved {args.out_dir / 'results.csv'} and {args.out_dir / 'summary.json'}")
 
     failed = summary["failed_images"]
