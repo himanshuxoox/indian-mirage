@@ -20,9 +20,8 @@ v1.0 targets (Hindi + English, Devanagari + Latin):
 - [x] Repo scaffold, CER/WER metrics, Devanagari + Latin charset (233 chars + CTC blank)
 - [x] Own synthetic Hindi line generator (Hindi Wikipedia + Noto Devanagari fonts)
 - [x] PaddleOCR baseline on our synthetic lines: CER 1.6%, WER 5.4%, 1.1 s/line on Kaggle CPU (300 lines)
-- [x] Real-photo test set: 110 labelled street photos (62 shop boards, 48 road signs), draft labels
-- [x] PaddleOCR baseline on the real photos: matched CER 19.9% (shop boards 21.5%, road signs 15.3%), 31.8 s/photo on Kaggle CPU
-- [ ] Human check of the draft labels
+- [x] Real-photo test set: 110 labelled street photos (62 shop boards, 48 road signs), every label checked by hand
+- [x] PaddleOCR baseline on the real photos, final labels: **matched CER 19.2%** (shop boards 20.9%, road signs 14.5%), plain CER 61.3%, bag F1 50.5%, 32.9 s/photo on Kaggle CPU
 - [ ] IndicPixel/BhartiOCR baseline (gated; access requested)
 
 Full roadmap: [docs/ROADMAP.md](docs/ROADMAP.md)
@@ -67,7 +66,7 @@ python scripts/baseline_paddleocr.py --images data/test_photos \
 
 PaddleOCR 3.x supports Hindi (`lang="hi"`) with PP-OCRv5 and PP-OCRv3, not PP-OCRv6, so the baseline pins PP-OCRv5.
 
-For street photos the headline number is the **matched CER**: every labelled line is compared with the stretch of output words that matches it best (one-to-one), and output text that matches no labelled line (small print, background posters) is ignored. Plain CER counts that extra text as errors: on our first real-photo run plain CER was 61.8% while matched CER was 19.9%. An order-free word F1 (`bag_f1`) is reported too; its precision shows how much extra text was read.
+For street photos the headline number is the **matched CER**: every labelled line is compared with the stretch of output words that matches it best (one-to-one), and output text that matches no labelled line (small print, background posters) is ignored. Plain CER counts that extra text as errors: on the real-photo baseline plain CER is 61.3% while matched CER is 19.2%. An order-free word F1 (`bag_f1`) is reported too; its precision shows how much extra text was read.
 
 Phone photos are shrunk to a 1280 px long side for text detection only (`--det-max-side`); at full 12 MP resolution PP-OCRv5 detection runs a Kaggle CPU session out of memory. The recognizer still reads full-resolution crops.
 
