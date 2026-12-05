@@ -50,7 +50,7 @@ tests/                  pytest suite
 
 ```bash
 pip install -r requirements.txt
-python -m pytest -q                       # 22 tests, no GPU needed
+python -m pytest -q                       # 23 tests, no GPU needed
 
 # 1. Our own synthetic Hindi lines (needs Pillow with Raqm; fonts download into fonts/)
 python scripts/make_synthetic_lines.py --source wikipedia --n 300 --out data/synth_hindi_lines
@@ -67,6 +67,8 @@ python scripts/baseline_paddleocr.py --images data/test_photos \
 PaddleOCR 3.x supports Hindi (`lang="hi"`) with PP-OCRv5 and PP-OCRv3, not PP-OCRv6, so the baseline pins PP-OCRv5.
 
 Street photos are also scored with an order-free word F1 (`bag_f1`), because two boards side by side can be read in either order.
+
+Phone photos are shrunk to a 1280 px long side for text detection only (`--det-max-side`); at full 12 MP resolution PP-OCRv5 detection runs a Kaggle CPU session out of memory. The recognizer still reads full-resolution crops.
 
 The baseline runs with oneDNN off: PaddlePaddle 3.3 has a CPU bug where every prediction fails with `ConvertPirAttribute2RuntimeAttribute not support`. Crashed images are reported separately and never counted as CER, and the script exits with an error if every image fails.
 

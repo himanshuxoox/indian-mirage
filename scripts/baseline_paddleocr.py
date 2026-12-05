@@ -59,10 +59,27 @@ def find_pairs(folder: Path) -> list[tuple[Path, Optional[Path]]]:
     return pairs
 
 
+def det_size_kwargs(image_size: tuple[int, int], det_max_side: int) -> dict:
+    """Extra PaddleOCR.predict() arguments for one image.
+
+    PP-OCRv5 detection by default keeps the full resolution (it only makes sure the
+    short side is at least 64 px). A 12-megapixel phone photo then needs so much RAM
+    that a Kaggle CPU session runs out of memory and restarts. For images whose long
+    side is above ``det_max_side`` we tell the detector to shrink to that size; the
+    recognizer still reads its crops from the full-resolution photo. Small images
+    (our synthetic lines) keep PaddleOCR's default, so old numbers stay comparable.
+    """
+    if det_max_side and max(image_size) > det_max_side:
+        return {"text_det_limit_side_len": det_max_side, "text_det_limit_type": "max"}
+    return {}
+
+
 def make_paddle_predictor(lang: str, ocr_version: Optional[str], device: str,
-                          enable_mkldnn: bool = False) -> Callable[[Path], str]:
+                          enable_mkldnn: bool = False,
+                          det_max_side: int = 1280) -> Callable[[Path], str]:
     """Build a function image_path -> predicted text (lines in reading order)."""
     from paddleocr import PaddleOCR  # imported here so tests don't need paddle
+    from PIL import Image
 
     kwargs = dict(
         lang=lang,
@@ -77,8 +94,10 @@ def make_paddle_predictor(lang: str, ocr_version: Optional[str], device: str,
     ocr = PaddleOCR(**kwargs)
 
     def predict(path: Path) -> str:
+        with Image.open(path) as im:  # reads the header only
+            size = im.size
         texts, polys = [], []
-        for res in ocr.predict(str(path)):
+        for res in ocr.predict(str(path), **det_size_kwargs(size, det_max_side)):
             data = res.json["res"]
             texts.extend(data.get("rec_texts", []))
             polys.extend(p.tolist() if hasattr(p, "tolist") else p
@@ -90,7 +109,8 @@ def make_paddle_predictor(lang: str, ocr_version: Optional[str], device: str,
 
 def evaluate(pairs: list[tuple[Path, Optional[Path]]],
              predict: Callable[[Path], str],
-             drop_zero_width: bool = True) -> tuple[list[dict], CorpusScore]:
+             drop_zero_width: bool = True,
+             progress_every: int = 0) -> tuple[list[dict], CorpusScore]:
     """Run ``predict`` on every image; score the ones that have ground truth.
 
     A crash is recorded in the row's "error" and the image is NOT scored: CER must
@@ -112,6 +132,8 @@ def evaluate(pairs: list[tuple[Path, Optional[Path]]],
             row.update(reference=ref, cer=round(cer(ref, hyp), 4), wer=round(wer(ref, hyp), 4),
                        bag_f1=round(word_bag_f1(ref, hyp), 4))
         rows.append(row)
+        if progress_every and (len(rows) % progress_every == 0 or len(rows) == len(pairs)):
+            print(f"  {len(rows)}/{len(pairs)} done, last {seconds:.1f}s", flush=True)
     return rows, score
 
 
@@ -149,6 +171,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--keep-zero-width", action="store_true", help="score ZWJ/ZWNJ instead of dropping them")
     ap.add_argument("--enable-mkldnn", action="store_true",
                     help="use oneDNN on CPU (off by default: broken in PaddlePaddle 3.3)")
+    ap.add_argument("--det-max-side", type=int, default=1280,
+                    help="shrink photos with a longer side than this for text detection "
+                         "(saves RAM; 0 = PaddleOCR default, full resolution)")
     args = ap.parse_args(argv)
 
     pairs = find_pairs(args.images)
@@ -159,10 +184,11 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 1
     print(f"{len(pairs)} images, {sum(gt is not None for _, gt in pairs)} with labels")
 
-    predict = make_paddle_predictor(args.lang, args.ocr_version or None, args.device, args.enable_mkldnn)
-    rows, score = evaluate(pairs, predict, drop_zero_width=not args.keep_zero_width)
+    predict = make_paddle_predictor(args.lang, args.ocr_version or None, args.device, args.enable_mkldnn,
+                                    det_max_side=args.det_max_side)
+    rows, score = evaluate(pairs, predict, drop_zero_width=not args.keep_zero_width, progress_every=10)
     settings = {"engine": "PaddleOCR", "lang": args.lang, "ocr_version": args.ocr_version or "default",
-                "device": args.device, "enable_mkldnn": args.enable_mkldnn,
+                "device": args.device, "enable_mkldnn": args.enable_mkldnn, "det_max_side": args.det_max_side,
                 "drop_zero_width": not args.keep_zero_width}
     summary = write_outputs(rows, score, args.out_dir, settings)
 

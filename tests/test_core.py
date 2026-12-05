@@ -181,6 +181,13 @@ def test_main_exits_nonzero_when_every_image_fails(tmp_path, monkeypatch):
     assert code == 2
 
 
+def test_det_size_kwargs_only_shrinks_big_photos():
+    from baseline_paddleocr import det_size_kwargs
+    assert det_size_kwargs((4000, 3000), 1280) == {"text_det_limit_side_len": 1280, "text_det_limit_type": "max"}
+    assert det_size_kwargs((600, 48), 1280) == {}       # synthetic line: PaddleOCR default
+    assert det_size_kwargs((4000, 3000), 0) == {}       # 0 = never shrink
+
+
 # ---------- IndicPixel shard reader ----------
 def make_fake_shard(path: Path, samples):
     from PIL import Image
