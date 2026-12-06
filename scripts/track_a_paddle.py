@@ -115,6 +115,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     tr.add_argument("--eval-every", type=int, default=2000, help="iterations between synthetic-val evaluations")
     tr.add_argument("--warmup-epochs", type=float, default=1.0)
     tr.add_argument("--pretrained", default=PRETRAINED, help="weights to start from ('' = from scratch)")
+    tr.add_argument("--resume", action="store_true",
+                    help="continue from OUT/latest (model, optimizer, epoch) if it exists, e.g. after a session restart")
     tr.add_argument("--cpu", action="store_true")
     tr.add_argument("--dry-run", action="store_true", help="print the command only")
     ex = sub.add_parser("export", help="export checkpoints to inference models")
@@ -137,6 +139,10 @@ def main(argv: Optional[list[str]] = None) -> int:
             return 2
         opts = train_overrides(args.data, args.out, args.epochs, args.lr, args.batch, args.workers,
                                not args.cpu, args.eval_every, args.pretrained or None, args.warmup_epochs)
+        latest = args.out / "latest.pdparams"
+        if args.resume and latest.exists():
+            opts.append(f"Global.checkpoints={latest.with_suffix('').resolve()}")
+            print(f"Resuming from {latest}")
         cmd = [sys.executable, "tools/train.py", "-c", CONFIG, "-o", *opts]
         (args.out / "train_command.txt").write_text(" ".join(cmd) + "\n", encoding="utf-8")
         return 0 if args.dry_run else run(cmd, repo, log)

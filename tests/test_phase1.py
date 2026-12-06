@@ -321,4 +321,8 @@ def test_track_a_overrides_and_checkpoints(tmp_path):
         (out / name).write_bytes(b"")
     assert [(e, p.name) for e, p in epoch_checkpoints(out)] == [(2, "iter_epoch_2"), (10, "iter_epoch_10")]
     assert main(["train", "--repo", str(tmp_path), "--data", str(data), "--out", str(out), "--dry-run"]) == 0
-    assert "tools/train.py" in (out / "train_command.txt").read_text(encoding="utf-8")
+    command = (out / "train_command.txt").read_text(encoding="utf-8")
+    assert "tools/train.py" in command and "Global.checkpoints" not in command
+    (out / "latest.pdparams").write_bytes(b"")
+    assert main(["train", "--repo", str(tmp_path), "--data", str(data), "--out", str(out), "--dry-run", "--resume"]) == 0
+    assert f"Global.checkpoints={(out / 'latest').resolve()}" in (out / "train_command.txt").read_text(encoding="utf-8")
