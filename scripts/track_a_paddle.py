@@ -18,6 +18,11 @@ Examples:
 
 data v2 for this track must be made with --max-chars 25: the config's max_text_length is 25 and
 PaddleOCR skips longer labels.
+
+Memory: the official config's batch of 128 ran out of memory on a 15 GB T4 at the first step
+(training-time PPLCNetV3 keeps several branches per block). Measured on CPU: about 1 GB plus
+0.16 GB per image, so the default here is 48 (about 9-10 GB). The sampler keeps pixels per batch
+constant, so 48 is the batch at 32x320 and fewer images go into 48x320 and 64x320 batches.
 """
 
 from __future__ import annotations
@@ -35,7 +40,7 @@ PRETRAINED = ("https://paddle-model-ecology.bj.bcebos.com/paddlex/official_pretr
               "devanagari_PP-OCRv5_mobile_rec_pretrained.pdparams")
 
 
-def train_overrides(data_dir: Path, out_dir: Path, epochs: int = 8, lr: float = 1e-4, batch: int = 128,
+def train_overrides(data_dir: Path, out_dir: Path, epochs: int = 8, lr: float = 1e-4, batch: int = 48,
                     workers: int = 4, gpu: bool = True, eval_every: int = 2000,
                     pretrained: Optional[str] = PRETRAINED, warmup_epochs: float = 1.0) -> list[str]:
     """The -o overrides for PaddleOCR's tools/train.py (fine-tuning settings)."""
@@ -104,7 +109,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     tr.add_argument("--out", type=Path, default=Path("outputs/track_a"))
     tr.add_argument("--epochs", type=int, default=8)
     tr.add_argument("--lr", type=float, default=1e-4, help="peak learning rate (training from scratch uses 5e-4)")
-    tr.add_argument("--batch", type=int, default=128)
+    tr.add_argument("--batch", type=int, default=48,
+                    help="batch at the smallest scale (32x320); 128 needs about 25 GB, 48 fits a 15 GB T4")
     tr.add_argument("--workers", type=int, default=4)
     tr.add_argument("--eval-every", type=int, default=2000, help="iterations between synthetic-val evaluations")
     tr.add_argument("--warmup-epochs", type=float, default=1.0)
