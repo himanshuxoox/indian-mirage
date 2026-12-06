@@ -15,7 +15,7 @@ v1.0 targets (Hindi + English, Devanagari + Latin):
 
 ## Status
 
-**Phase 0: setup and baseline** (in progress)
+**Phase 0: setup and baseline** (done; the BhartiOCR baseline waits for dataset access)
 
 - [x] Repo scaffold, CER/WER metrics, Devanagari + Latin charset (233 chars + CTC blank)
 - [x] Own synthetic Hindi line generator (Hindi Wikipedia + Noto Devanagari fonts)
@@ -23,6 +23,14 @@ v1.0 targets (Hindi + English, Devanagari + Latin):
 - [x] Real-photo test set: 110 labelled street photos (62 shop boards, 48 road signs), every label checked by hand
 - [x] PaddleOCR baseline on the real photos, final labels: **matched CER 19.2%** (shop boards 20.9%, road signs 14.5%), plain CER 61.3%, bag F1 50.5%, 32.9 s/photo on Kaggle CPU
 - [ ] IndicPixel/BhartiOCR baseline (gated; access requested)
+
+**Phase 1: recognizer** (in progress, gate: matched CER 15% or lower on the 110 photos with the same detector)
+
+- [x] Fixed-detector eval: PP-OCRv5 boxes and crops cached once, any recognizer scored on the same crops (code; first Kaggle run pending)
+- [x] Synthetic data v2 generator: 68 OFL Devanagari font families, Hindi + Marathi Wikipedia, signboard text, photo effects (code; first Kaggle run pending)
+- [ ] Track A: fine-tune PaddleOCR's Devanagari recognizer on data v2
+- [ ] Track B: our own CRNN + CTC on data v2
+- [ ] BSTD Hindi test words as a second benchmark
 
 Full roadmap: [docs/ROADMAP.md](docs/ROADMAP.md)
 
@@ -34,14 +42,26 @@ src/indian_mirage/
   charset.py   recognizer classes (CTC blank + Devanagari + Latin + symbols), coverage report
   metrics.py   Levenshtein, CER, WER, matched CER, order-free word F1, corpus (micro-averaged) scores
   layout.py    put OCR boxes in reading order
+  crops.py     cut text-line crops exactly like PaddleOCR's pipeline
+  fixed_det.py detector cache: boxes, crops, PaddleOCR's own texts
+  recognizers.py  one interface for every recognizer we compare
+  fonts.py     data v2 fonts and their glyph coverage
+  textgen.py   Wikipedia chunks + signboard-style lines (Hindi, Marathi, English)
+  render.py    draw a text-line crop and add phone-photo effects
 scripts/
   make_synthetic_lines.py  render Hindi text lines (Wikipedia or your text file) as image + .txt pairs
   peek_indicpixel.py    download one IndicPixel shard, save image + .txt pairs, report
   baseline_paddleocr.py run PaddleOCR on a labelled folder, write results.csv + summary.json
   init_labels.py        create empty .txt label files for new photos
   build_test_set.py     build the real-photo test set (rotate, crop, strip EXIF, write labels)
+  cache_detections.py   Phase 1: run the detector once on the test photos, save boxes + crops
+  eval_fixed_det.py     Phase 1: score a recognizer on the cached crops (matched CER)
+  download_fonts.py     fetch the data v2 fonts (data/fonts_v2.csv) into fonts/v2/
+  make_data_v2.py       render synthetic data v2 (PaddleOCR label format + per-sample log)
 notebooks/
   phase0_baseline_kaggle.ipynb   the whole of Phase 0 on Kaggle
+  phase1_kaggle.ipynb            Phase 1 week 2: detector cache, eval checks, data v2 sample
+data/fonts_v2.csv       the 128 font files (68 families) used by data v2
 data/test_photos/       real test photos + labels (not committed), labelling rules
 tests/                  pytest suite
 ```
@@ -50,7 +70,7 @@ tests/                  pytest suite
 
 ```bash
 pip install -r requirements.txt
-python -m pytest -q                       # 32 tests, no GPU needed
+python -m pytest -q                       # 48 tests, no GPU needed
 
 # 1. Our own synthetic Hindi lines (needs Pillow with Raqm; fonts download into fonts/)
 python scripts/make_synthetic_lines.py --source wikipedia --n 300 --out data/synth_hindi_lines
@@ -63,6 +83,25 @@ python scripts/baseline_paddleocr.py --images data/synth_hindi_lines \
 python scripts/baseline_paddleocr.py --images data/test_photos \
     --lang hi --ocr-version PP-OCRv5 --out-dir outputs/baseline_real
 ```
+
+Phase 1 (recognizer only, same detector for everyone):
+
+```bash
+# once: PP-OCRv5 boxes + crops of the test photos (about 30 s per photo on CPU)
+python scripts/cache_detections.py --images data/test_photos --out outputs/det_cache --check-paddlex
+# PaddleOCR's own texts from the cache: reproduces the end-to-end baseline (19.17%)
+python scripts/eval_fixed_det.py --cache outputs/det_cache --labels data/test_photos --recognizer cached
+# any recognizer on the same crops, e.g. PaddleOCR's again or a fine-tuned copy (--rec-model-dir)
+python scripts/eval_fixed_det.py --cache outputs/det_cache --labels data/test_photos --recognizer paddle
+
+# synthetic data v2
+python scripts/download_fonts.py
+python scripts/make_data_v2.py --n 2000 --out data/synth_v2_sample --exclude-labels data/test_photos
+```
+
+`--exclude-labels` drops every generated line that equals a test label line or contains one of 12+ characters,
+so the test photos stay unseen. All 233 characters of our charset are in PaddleOCR's Devanagari dictionary,
+so data v2 labels also work for fine-tuning PaddleOCR (Track A).
 
 PaddleOCR 3.x supports Hindi (`lang="hi"`) with PP-OCRv5 and PP-OCRv3, not PP-OCRv6, so the baseline pins PP-OCRv5.
 
@@ -78,6 +117,8 @@ The baseline runs with oneDNN off: PaddlePaddle 3.3 has a CPU bug where every pr
 | --- | --- | --- |
 | [Hindi Wikipedia](https://huggingface.co/datasets/wikimedia/wikipedia) (`20231101.hi`) | Text for our synthetic lines | CC BY-SA 3.0 |
 | Noto Sans / Serif Devanagari | Fonts for synthetic lines | SIL Open Font License |
+| [Marathi Wikipedia](https://huggingface.co/datasets/wikimedia/wikipedia) (`20231101.mr`) | Text for data v2 | CC BY-SA 3.0 |
+| [Google Fonts](https://github.com/google/fonts) Devanagari families (68, listed in `data/fonts_v2.csv`) | Fonts for data v2 | SIL Open Font License |
 | [IndicPixel / BhartiOCR](https://huggingface.co/datasets/Faizaniqbal/BhartiOCR) | 13.25M synthetic samples, 23 Indic languages | Gated; GitHub says Apache 2.0, the HF card says "other": read the terms before training |
 | [IndicOCR](https://huggingface.co/bodhan-ai/indic-ocr) | Benchmark | Indic Open Model License v1.0 |
 | [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) | Phase 0 baseline, pretrained detector | Apache 2.0 |

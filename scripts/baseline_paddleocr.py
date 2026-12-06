@@ -74,12 +74,9 @@ def det_size_kwargs(image_size: tuple[int, int], det_max_side: int) -> dict:
     return {}
 
 
-def make_paddle_predictor(lang: str, ocr_version: Optional[str], device: str,
-                          enable_mkldnn: bool = False,
-                          det_max_side: int = 1280) -> Callable[[Path], str]:
-    """Build a function image_path -> predicted text (lines in reading order)."""
+def make_paddle_ocr(lang: str, ocr_version: Optional[str], device: str, enable_mkldnn: bool = False):
+    """The PaddleOCR pipeline exactly as the baseline uses it (no doc/textline orientation)."""
     from paddleocr import PaddleOCR  # imported here so tests don't need paddle
-    from PIL import Image
 
     kwargs = dict(
         lang=lang,
@@ -91,18 +88,43 @@ def make_paddle_predictor(lang: str, ocr_version: Optional[str], device: str,
     )
     if ocr_version:
         kwargs["ocr_version"] = ocr_version
-    ocr = PaddleOCR(**kwargs)
+    return PaddleOCR(**kwargs)
+
+
+def _as_list(value) -> list:
+    return value.tolist() if hasattr(value, "tolist") else list(value)
+
+
+def run_paddle_ocr(ocr, path: Path, det_max_side: int = 1280) -> dict:
+    """One photo through the pipeline: boxes, texts and scores, in PaddleOCR's own order.
+
+    ``rec_polys[i]`` is the box of ``rec_texts[i]``. With the default score threshold
+    (0.0) every detected box gets a text, so rec_polys equals dt_polys.
+    """
+    from PIL import Image
+
+    with Image.open(path) as im:  # reads the header only
+        size = im.size
+    out = {"rec_texts": [], "rec_scores": [], "rec_polys": [], "dt_polys": []}
+    for res in ocr.predict(str(path), **det_size_kwargs(size, det_max_side)):
+        data = res.json["res"]
+        out["rec_texts"].extend(data.get("rec_texts", []))
+        out["rec_scores"].extend(float(s) for s in data.get("rec_scores", []))
+        out["rec_polys"].extend(_as_list(p) for p in data.get("rec_polys", []))
+        out["dt_polys"].extend(_as_list(p) for p in data.get("dt_polys", []))
+    out["image_size"] = list(size)
+    return out
+
+
+def make_paddle_predictor(lang: str, ocr_version: Optional[str], device: str,
+                          enable_mkldnn: bool = False,
+                          det_max_side: int = 1280) -> Callable[[Path], str]:
+    """Build a function image_path -> predicted text (lines in reading order)."""
+    ocr = make_paddle_ocr(lang, ocr_version, device, enable_mkldnn)
 
     def predict(path: Path) -> str:
-        with Image.open(path) as im:  # reads the header only
-            size = im.size
-        texts, polys = [], []
-        for res in ocr.predict(str(path), **det_size_kwargs(size, det_max_side)):
-            data = res.json["res"]
-            texts.extend(data.get("rec_texts", []))
-            polys.extend(p.tolist() if hasattr(p, "tolist") else p
-                         for p in data.get("rec_polys", []))
-        return " ".join(reading_order(polys, texts))
+        res = run_paddle_ocr(ocr, path, det_max_side)
+        return " ".join(reading_order(res["rec_polys"], res["rec_texts"]))
 
     return predict
 

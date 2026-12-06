@@ -1,0 +1,289 @@
+"""Unit tests for Phase 1: fixed-detector eval and data v2. Run: python -m pytest -q"""
+
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "scripts"))
+
+cv2 = pytest.importorskip("cv2")
+
+
+def _test_image(h=120, w=240, seed=0):
+    return np.random.default_rng(seed).integers(0, 256, (h, w, 3), dtype=np.uint8)
+
+
+def _rect(x0, y0, x1, y1):
+    return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+
+
+# ---------- crops ----------
+def test_crop_quad_axis_aligned_box_is_a_plain_slice():
+    from indian_mirage.crops import crop_quad
+    img = _test_image()
+    crop = crop_quad(img, _rect(10, 20, 110, 50))
+    assert crop.shape == (30, 100, 3)
+    assert np.array_equal(crop, img[20:50, 10:110])
+
+
+def test_crop_quad_turns_tall_boxes():
+    from indian_mirage.crops import crop_quad
+    crop = crop_quad(_test_image(), _rect(30, 5, 50, 105))  # 20 wide, 100 tall
+    assert crop.shape[:2] == (20, 100)
+
+
+def test_crop_quad_straightens_a_rotated_box():
+    from indian_mirage.crops import crop_quad
+    img = np.full((200, 300, 3), 255, np.uint8)
+    angle = np.deg2rad(10)
+    c, s = np.cos(angle), np.sin(angle)
+    corners = np.array([[-60, -12], [60, -12], [60, 12], [-60, 12]]) @ np.array([[c, s], [-s, c]]) + [150, 100]
+    cv2.fillPoly(img, [corners.astype(np.int32)], (0, 0, 0))
+    crop = crop_quad(img, corners.round().tolist())
+    assert abs(crop.shape[1] - 120) <= 2 and abs(crop.shape[0] - 24) <= 2
+    assert crop.mean() < 60  # the warp lands on the dark box, not on the white page
+
+
+# ---------- cache ----------
+def _fake_ocr_out():
+    return {"rec_polys": [_rect(120, 60, 220, 90), _rect(10, 10, 110, 40)],
+            "rec_texts": ["दूसरी लाइन", "पहली"], "rec_scores": [0.9, 0.8]}
+
+
+def test_cache_photo_round_trip(tmp_path):
+    from indian_mirage.crops import crop_quad
+    from indian_mirage.fixed_det import cache_photo, join_texts, load_cache, load_crops
+    img = _test_image()
+    entry = cache_photo(tmp_path, "shop_001.jpg", img, _fake_ocr_out(), seconds=1.234)
+    assert entry.crops == ["crops/shop_001/000.png", "crops/shop_001/001.png"]
+    loaded = load_cache(tmp_path)
+    assert len(loaded) == 1 and loaded[0].paddle_texts == ["दूसरी लाइन", "पहली"]
+    crops = load_crops(tmp_path, loaded[0])
+    for crop, poly in zip(crops, _fake_ocr_out()["rec_polys"]):
+        assert np.array_equal(crop, crop_quad(img, poly))  # PNG keeps every pixel
+    assert join_texts(loaded[0].polys, loaded[0].paddle_texts) == "पहली दूसरी लाइन"
+
+
+def test_cache_photo_rejects_mismatched_lengths(tmp_path):
+    from indian_mirage.fixed_det import cache_photo
+    bad = _fake_ocr_out()
+    bad["rec_texts"] = bad["rec_texts"][:1]
+    with pytest.raises(ValueError):
+        cache_photo(tmp_path, "x.jpg", _test_image(), bad)
+
+
+def test_ratio_order_matches_pipeline_sort():
+    from indian_mirage.recognizers import ratio_order
+    crops = [np.zeros((10, 50, 3)), np.zeros((10, 20, 3)), np.zeros((20, 40, 3)), np.zeros((10, 100, 3))]
+    assert ratio_order(crops) == [1, 2, 0, 3]  # ratios 5, 2, 2, 10; ties keep their order
+
+
+def test_run_paddle_ocr_collects_boxes_texts_scores(tmp_path):
+    from PIL import Image
+    from baseline_paddleocr import run_paddle_ocr
+
+    class FakeRes:
+        def __init__(self, data):
+            self.json = {"res": data}
+
+    class FakeOCR:
+        def __init__(self):
+            self.kwargs = None
+
+        def predict(self, path, **kwargs):
+            self.kwargs = kwargs
+            poly = np.array(_rect(1, 2, 30, 12))
+            return [FakeRes({"rec_texts": ["क"], "rec_scores": [np.float32(0.5)],
+                             "rec_polys": [poly], "dt_polys": [poly]})]
+
+    path = tmp_path / "big.jpg"
+    Image.new("RGB", (2000, 1000), "white").save(path)
+    ocr = FakeOCR()
+    out = run_paddle_ocr(ocr, path, det_max_side=1280)
+    assert out["rec_texts"] == ["क"] and out["rec_scores"] == [0.5]
+    assert out["rec_polys"] == [_rect(1, 2, 30, 12)] and out["image_size"] == [2000, 1000]
+    assert ocr.kwargs == {"text_det_limit_side_len": 1280, "text_det_limit_type": "max"}
+
+
+def _make_photos(folder, names):
+    folder.mkdir(parents=True, exist_ok=True)
+    for i, name in enumerate(names):
+        cv2.imwrite(str(folder / name), _test_image(seed=i))
+
+
+def test_cache_detections_main_with_fake_pipeline(tmp_path, monkeypatch):
+    import cache_detections
+    photos = tmp_path / "photos"
+    _make_photos(photos, ["a.jpg", "b.jpg"])
+    (photos / "a.txt").write_text("पहली\nदूसरी लाइन\n", encoding="utf-8")
+    monkeypatch.setattr(cache_detections, "make_paddle_ocr", lambda *a, **k: object())
+    monkeypatch.setattr(cache_detections, "run_paddle_ocr",
+                        lambda ocr, path, det_max_side: {**_fake_ocr_out(), "image_size": [240, 120]})
+    out = tmp_path / "cache"
+    assert cache_detections.main(["--images", str(photos), "--out", str(out)]) == 0
+    index = json.loads((out / "index.json").read_text(encoding="utf-8"))
+    assert index["photos"] == 2 and index["crops"] == 4
+    assert sorted(p.name for p in (out / "boxes").glob("*.json")) == ["a.json", "b.json"]
+    # --resume does not run the pipeline again
+    monkeypatch.setattr(cache_detections, "run_paddle_ocr", lambda *a, **k: pytest.fail("ran again"))
+    assert cache_detections.main(["--images", str(photos), "--out", str(out), "--resume"]) == 0
+
+
+def test_eval_fixed_det_cached_and_custom_recognizer(tmp_path):
+    from indian_mirage.fixed_det import cache_photo, load_cache
+    from indian_mirage.recognizers import FunctionRecognizer
+    from eval_fixed_det import find_labels, main, score_cache
+
+    photos = tmp_path / "photos"
+    photos.mkdir()
+    (photos / "shop_001.txt").write_text("पहली\nदूसरी लाइन\n", encoding="utf-8")
+    cache = tmp_path / "cache"
+    cache_photo(cache, "shop_001.jpg", _test_image(), _fake_ocr_out())
+    entries, labels = load_cache(cache), find_labels(photos)
+
+    rows, score, crop_rows = score_cache(cache, entries, labels)
+    assert rows[0]["matched_cer"] == 0.0 and rows[0]["hypothesis"] == "पहली दूसरी लाइन"
+    assert all(r["same"] == 1 for r in crop_rows)
+
+    # a recognizer that drops the last character of every crop
+    seen_shapes = []
+
+    def chop(crops):
+        seen_shapes.extend(c.shape for c in crops)
+        return [t[:-1] for t in entries[0].paddle_texts]
+
+    rows, score, crop_rows = score_cache(cache, entries, labels, FunctionRecognizer(chop))
+    assert seen_shapes == [(30, 100, 3), (30, 100, 3)]
+    assert rows[0]["hypothesis"] == "पहल दूसरी लाइ"
+    assert score.matched_edits == 2 and [r["same"] for r in crop_rows] == [0, 0]
+
+    out = tmp_path / "out"
+    assert main(["--cache", str(cache), "--labels", str(photos), "--out-dir", str(out)]) == 0
+    summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+    assert summary["matched_cer"] == 0.0 and summary["crops"] == 2 and summary["crops_same_as_paddle"] == 1.0
+    assert (out / "crops.csv").read_text(encoding="utf-8").count("\n") == 3
+
+
+# ---------- data v2: text ----------
+def test_devanagari_digits():
+    from indian_mirage.textgen import to_devanagari_digits
+    assert to_devanagari_digits("मो. 98765-43210") == "मो. ९८७६५-४३२१०"
+
+
+def test_sign_generator_is_reproducible_and_in_charset():
+    import random
+    from collections import Counter
+    from indian_mirage.charset import build_charset
+    from indian_mirage.textgen import SignTextGenerator
+    a = [SignTextGenerator(random.Random(1)).line() for _ in range(3)]
+    gen1, gen2 = SignTextGenerator(random.Random(1)), SignTextGenerator(random.Random(1))
+    lines1 = [gen1.line() for _ in range(3000)]
+    assert lines1 == [gen2.line() for _ in range(3000)] and a[0] == lines1[0]
+    allowed = set(build_charset()[1:])
+    assert all(ch in allowed for text, _ in lines1 for ch in text)
+    kinds = Counter(kind.rsplit("_", 1)[-1] for _, kind in lines1)
+    assert kinds["hi"] and kinds["mr"] and kinds["english"] and kinds["mixed"]
+    joined = "".join(t for t, _ in lines1)
+    for ch in "ळॅॲ०९₹":
+        assert ch in joined, ch
+
+
+def test_wiki_chunks_and_collect():
+    import random
+    from indian_mirage.charset import build_charset
+    from indian_mirage.textgen import collect_wiki_lines, wiki_chunks
+    text = "भारत एक विशाल देश है। यहाँ अनेक भाषाएँ बोली जाती हैं। " * 5 + "English only sentence here."
+    chunks = list(wiki_chunks(text, random.Random(0), min_chars=2, max_chars=20))
+    assert chunks and all(2 <= len(c) <= 20 for c in chunks)
+    lines = collect_wiki_lines([text, text], 50, random.Random(0), set(build_charset()[1:]), max_per_text=3)
+    assert len(lines) == len(set(lines)) <= 6
+    assert all("English" not in line for line in lines)  # mostly-Latin chunks are skipped
+
+
+def test_text_filter_keeps_test_labels_out(tmp_path):
+    from indian_mirage.charset import build_charset
+    from make_data_v2 import TextFilter, load_dict_chars, load_exclusions, parse_mix
+    (tmp_path / "shop_001.txt").write_text("गुप्ता मेडिकल स्टोर\nमो. 98\n", encoding="utf-8")
+    exact, contained = load_exclusions(tmp_path)
+    keep = TextFilter(set(build_charset()[1:]), 1, 40, exact, contained)
+    assert keep("मो. 98") is None                        # equals a test line
+    assert keep("न्यू गुप्ता मेडिकल स्टोर") is None        # contains a long test line
+    assert keep("शर्मा मेडिकल स्टोर") == "शर्मा मेडिकल स्टोर"
+    assert keep("x" * 41) is None and keep("Ω") is None
+    assert dict(keep.drops) == {"test_label": 2, "length": 1, "charset": 1}
+    assert parse_mix("sign=3,english=1") == {"sign": 0.75, "english": 0.25}
+    with pytest.raises(ValueError):
+        parse_mix("tamil=1")
+    d = tmp_path / "dict.txt"
+    d.write_text("क\nख\n", encoding="utf-8")
+    assert load_dict_chars(d) == {"क", "ख", " "}
+
+
+def test_font_manifest_lists_68_ofl_families():
+    from collections import Counter
+    from indian_mirage.fonts import read_manifest
+    rows = read_manifest()
+    families = {r["family"]: r["category"] for r in rows}
+    assert len(rows) == 128 and len(families) == 68
+    assert Counter(families.values()) == {"sans_serif": 31, "serif": 22, "display": 11, "handwriting": 4}
+    assert all(r["url"].startswith("https://raw.githubusercontent.com/google/fonts/main/ofl/") for r in rows)
+
+
+# ---------- data v2: rendering (needs fonts: python scripts/download_fonts.py) ----------
+FONT_DIR = ROOT / "fonts" / "v2"
+HAVE_V2_FONTS = (FONT_DIR / "hind" / "Hind-Regular.ttf").exists()
+
+
+@pytest.mark.skipif(not HAVE_V2_FONTS, reason="data v2 fonts not downloaded")
+def test_render_sample_is_reproducible():
+    import random
+    from PIL import features
+    if not features.check("raqm"):
+        pytest.skip("Pillow without Raqm")
+    from indian_mirage.fonts import load_fonts, read_manifest
+    from indian_mirage.render import MIN_CONTRAST, render_sample
+    fonts = load_fonts(FONT_DIR, [r for r in read_manifest() if r["family"] in ("Hind", "Baloo 2")])
+    hind = next(f for f in fonts if f.family == "Hind")
+    assert hind.supports("मो० ९८७६५ ₹ ळ") and not hind.supports("Ω")
+    for seed in range(20):
+        img1, p1 = render_sample("जय मल्हार किराणा दुकान", hind, random.Random(seed), ["पुढे शाळा आहे"])
+        img2, p2 = render_sample("जय मल्हार किराणा दुकान", hind, random.Random(seed), ["पुढे शाळा आहे"])
+        assert np.array_equal(np.asarray(img1), np.asarray(img2)) and p1 == p2
+        assert img1.mode == "RGB" and img1.height <= 80 and json.dumps(p1)
+        assert p1["contrast"] >= MIN_CONTRAST or p1["attempts"] == 3
+    baloo = next(f for f in fonts if f.family == "Baloo 2")
+    _, params = render_sample("बाळासाहेब", baloo, random.Random(0), do_augment=False)
+    assert baloo.variable and baloo.weight_axis and params["aug"] == {}
+
+
+@pytest.mark.skipif(not HAVE_V2_FONTS, reason="data v2 fonts not downloaded")
+def test_make_data_v2_end_to_end(tmp_path):
+    from PIL import features
+    if not features.check("raqm"):
+        pytest.skip("Pillow without Raqm")
+    from make_data_v2 import main
+    hi, mr = tmp_path / "hi.txt", tmp_path / "mr.txt"
+    hi.write_text("भारत एक विशाल देश है। यहाँ अनेक भाषाएँ बोली जाती हैं। गंगा हिमालय से निकलती है।\n" * 3,
+                  encoding="utf-8")
+    mr.write_text("महाराष्ट्र हे मोठे राज्य आहे. शेतकरी ज्वारी व डाळी पिकवतात.\n" * 3, encoding="utf-8")
+    out = tmp_path / "v2"
+    args = ["--n", "40", "--out", str(out), "--fonts-dir", str(FONT_DIR), "--hi-text", str(hi),
+            "--mr-text", str(mr), "--workers", "1", "--val", "5", "--preview", "10"]
+    assert main(args) == 0
+    train = (out / "labels.txt").read_text(encoding="utf-8").splitlines()
+    val = (out / "labels_val.txt").read_text(encoding="utf-8").splitlines()
+    assert len(val) == 5 and len(train) + 5 == len((out / "render_log.jsonl").read_text(encoding="utf-8").splitlines())
+    for line in train + val:
+        rel, text = line.split("\t")
+        assert (out / rel).exists() and text and "\t" not in text
+    report = json.loads((out / "report.json").read_text(encoding="utf-8"))
+    assert report["samples"] == len(train) + 5 and (out / "preview.jpg").exists()
+    # same seed, same data
+    out2 = tmp_path / "v2b"
+    assert main(args[:3] + [str(out2)] + args[4:]) == 0
+    assert (out2 / "labels.txt").read_text(encoding="utf-8") == "\n".join(train) + "\n"
