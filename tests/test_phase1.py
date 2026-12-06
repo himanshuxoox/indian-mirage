@@ -287,3 +287,38 @@ def test_make_data_v2_end_to_end(tmp_path):
     out2 = tmp_path / "v2b"
     assert main(args[:3] + [str(out2)] + args[4:]) == 0
     assert (out2 / "labels.txt").read_text(encoding="utf-8") == "\n".join(train) + "\n"
+
+
+def test_word_span_cuts_lines_to_detector_sized_pieces():
+    import random
+    from indian_mirage.textgen import word_span
+    rng = random.Random(0)
+    line = "शर्मा मेडिकल स्टोर एंड संस"
+    spans = [word_span(line, rng) for _ in range(300)]
+    assert all(s in line and 1 <= len(s.split()) <= 3 for s in spans)
+    assert {len(s.split()) for s in spans} == {1, 2, 3}
+    assert word_span("दूध", rng) == "दूध"
+
+
+# ---------- Track A (PaddleOCR fine-tune) ----------
+def test_track_a_overrides_and_checkpoints(tmp_path):
+    from track_a_paddle import PRETRAINED, epoch_checkpoints, export_overrides, main, train_overrides
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "labels.txt").write_text("images/0.jpg\tक\n", encoding="utf-8")
+    (data / "labels_val.txt").write_text("images/1.jpg\tख\n", encoding="utf-8")
+    opts = dict(o.split("=", 1) for o in train_overrides(data, tmp_path / "out", epochs=3, lr=2e-4, batch=64))
+    assert opts["Global.epoch_num"] == "3" and opts["Optimizer.lr.learning_rate"] == "0.0002"
+    assert opts["Train.dataset.label_file_list"] == f"[{(data / 'labels.txt').resolve()}]"
+    assert opts["Eval.dataset.label_file_list"] == f"[{(data / 'labels_val.txt').resolve()}]"
+    assert opts["Global.pretrained_model"] == PRETRAINED and opts["Global.use_gpu"] == "true"
+    assert "Global.pretrained_model" not in dict(o.split("=", 1) for o in train_overrides(data, tmp_path, pretrained=None))
+    assert export_overrides(tmp_path / "c", tmp_path / "i")[0] == f"Global.pretrained_model={(tmp_path / 'c').resolve()}"
+
+    out = tmp_path / "out"
+    out.mkdir()
+    for name in ("iter_epoch_10.pdparams", "iter_epoch_2.pdparams", "latest.pdparams", "iter_epoch_2.pdopt"):
+        (out / name).write_bytes(b"")
+    assert [(e, p.name) for e, p in epoch_checkpoints(out)] == [(2, "iter_epoch_2"), (10, "iter_epoch_10")]
+    assert main(["train", "--repo", str(tmp_path), "--data", str(data), "--out", str(out), "--dry-run"]) == 0
+    assert "tools/train.py" in (out / "train_command.txt").read_text(encoding="utf-8")

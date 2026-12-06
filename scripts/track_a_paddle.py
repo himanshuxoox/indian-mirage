@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Phase 1 Track A: fine-tune PaddleOCR's Devanagari recognizer on synthetic data v2.
+
+Starts from the official devanagari_PP-OCRv5_mobile_rec weights (7.5 MB, the baseline's
+recognizer) and trains on data v2 with PaddleOCR's own training code. Every epoch is saved;
+`export` turns checkpoints into inference models that scripts/eval_fixed_det.py scores on the
+cached detector crops (--rec-model-dir), which is the number that decides.
+
+Needs a clone of the PaddleOCR repo (training code is not in the pip package):
+    git clone --depth 1 --filter=blob:none --sparse https://github.com/PaddlePaddle/PaddleOCR.git
+    git -C PaddleOCR sparse-checkout set ppocr tools configs/rec/PP-OCRv5
+
+Examples:
+    python scripts/track_a_paddle.py train --repo PaddleOCR --data data/synth_v2 --out outputs/track_a --epochs 8
+    python scripts/track_a_paddle.py export --repo PaddleOCR --out outputs/track_a      # every iter_epoch_N
+    python scripts/eval_fixed_det.py --cache outputs/det_cache --labels data/test_photos \
+        --recognizer paddle --rec-model-dir outputs/track_a/inference/epoch_8 --device gpu:0
+
+data v2 for this track must be made with --max-chars 25: the config's max_text_length is 25 and
+PaddleOCR skips longer labels.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Optional
+
+CONFIG = "configs/rec/PP-OCRv5/multi_language/devanagari_PP-OCRv5_mobile_rec.yaml"
+PRETRAINED = ("https://paddle-model-ecology.bj.bcebos.com/paddlex/official_pretrained_model/"
+              "devanagari_PP-OCRv5_mobile_rec_pretrained.pdparams")
+
+
+def train_overrides(data_dir: Path, out_dir: Path, epochs: int = 8, lr: float = 1e-4, batch: int = 128,
+                    workers: int = 4, gpu: bool = True, eval_every: int = 2000,
+                    pretrained: Optional[str] = PRETRAINED, warmup_epochs: float = 1.0) -> list[str]:
+    """The -o overrides for PaddleOCR's tools/train.py (fine-tuning settings)."""
+    data_dir, out_dir = Path(data_dir).resolve(), Path(out_dir).resolve()
+    train_list, val_list = data_dir / "labels.txt", data_dir / "labels_val.txt"
+    opts = [
+        f"Global.use_gpu={str(gpu).lower()}",
+        "Global.distributed=false",
+        f"Global.epoch_num={epochs}",
+        f"Global.save_model_dir={out_dir}",
+        "Global.save_epoch_step=1",
+        f"Global.eval_batch_step=[0, {eval_every}]",
+        "Global.print_batch_step=100",
+        f"Optimizer.lr.learning_rate={lr}",
+        f"Optimizer.lr.warmup_epoch={warmup_epochs}",
+        f"Train.dataset.data_dir={data_dir}",
+        f"Train.dataset.label_file_list=[{train_list}]",
+        f"Train.sampler.first_bs={batch}",
+        f"Train.loader.batch_size_per_card={batch}",
+        f"Train.loader.num_workers={workers}",
+        f"Eval.dataset.data_dir={data_dir}",
+        f"Eval.dataset.label_file_list=[{val_list if val_list.exists() else train_list}]",
+        f"Eval.loader.batch_size_per_card={batch}",
+        f"Eval.loader.num_workers={min(workers, 2)}",
+    ]
+    if pretrained:
+        opts.append(f"Global.pretrained_model={pretrained}")
+    return opts
+
+
+def export_overrides(checkpoint: Path, inference_dir: Path, gpu: bool = False) -> list[str]:
+    return [f"Global.pretrained_model={Path(checkpoint).resolve()}",
+            f"Global.save_inference_dir={Path(inference_dir).resolve()}",
+            f"Global.use_gpu={str(gpu).lower()}", "Global.distributed=false"]
+
+
+def epoch_checkpoints(out_dir: Path) -> list[tuple[int, Path]]:
+    """[(epoch, checkpoint prefix)] for every iter_epoch_N.pdparams PaddleOCR saved, by epoch."""
+    found = []
+    for path in Path(out_dir).glob("iter_epoch_*.pdparams"):
+        m = re.fullmatch(r"iter_epoch_(\d+)\.pdparams", path.name)
+        if m:
+            found.append((int(m.group(1)), path.with_suffix("")))
+    return sorted(found)
+
+
+def run(cmd: list[str], cwd: Path, log: Optional[Path] = None) -> int:
+    """Run a command, stream its output, and keep a copy in ``log``."""
+    print("$", " ".join(cmd), flush=True)
+    sink = open(log, "a", encoding="utf-8") if log else contextlib.nullcontext()
+    with subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                          bufsize=1) as proc, sink as f:
+        for line in proc.stdout:
+            sys.stdout.write(line)
+            if f:
+                f.write(line)
+        return proc.wait()
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="stage", required=True)
+    tr = sub.add_parser("train", help="fine-tune on data v2")
+    tr.add_argument("--repo", type=Path, required=True, help="PaddleOCR repo clone")
+    tr.add_argument("--data", type=Path, required=True, help="data v2 folder (labels.txt, labels_val.txt, images/)")
+    tr.add_argument("--out", type=Path, default=Path("outputs/track_a"))
+    tr.add_argument("--epochs", type=int, default=8)
+    tr.add_argument("--lr", type=float, default=1e-4, help="peak learning rate (training from scratch uses 5e-4)")
+    tr.add_argument("--batch", type=int, default=128)
+    tr.add_argument("--workers", type=int, default=4)
+    tr.add_argument("--eval-every", type=int, default=2000, help="iterations between synthetic-val evaluations")
+    tr.add_argument("--warmup-epochs", type=float, default=1.0)
+    tr.add_argument("--pretrained", default=PRETRAINED, help="weights to start from ('' = from scratch)")
+    tr.add_argument("--cpu", action="store_true")
+    tr.add_argument("--dry-run", action="store_true", help="print the command only")
+    ex = sub.add_parser("export", help="export checkpoints to inference models")
+    ex.add_argument("--repo", type=Path, required=True)
+    ex.add_argument("--out", type=Path, default=Path("outputs/track_a"))
+    ex.add_argument("--checkpoint", type=Path, help="one checkpoint prefix (default: every iter_epoch_N)")
+    ex.add_argument("--dry-run", action="store_true")
+    args = ap.parse_args(argv)
+
+    repo = args.repo.resolve()
+    if not (repo / "tools" / "train.py").exists() and not args.dry_run:
+        print(f"{repo} has no tools/train.py: clone PaddleOCR first (see --help)", file=sys.stderr)
+        return 2
+    args.out.mkdir(parents=True, exist_ok=True)
+    log = args.out / f"{args.stage}.log"
+
+    if args.stage == "train":
+        if not (args.data / "labels.txt").exists():
+            print(f"{args.data}/labels.txt not found: make data v2 first", file=sys.stderr)
+            return 2
+        opts = train_overrides(args.data, args.out, args.epochs, args.lr, args.batch, args.workers,
+                               not args.cpu, args.eval_every, args.pretrained or None, args.warmup_epochs)
+        cmd = [sys.executable, "tools/train.py", "-c", CONFIG, "-o", *opts]
+        (args.out / "train_command.txt").write_text(" ".join(cmd) + "\n", encoding="utf-8")
+        return 0 if args.dry_run else run(cmd, repo, log)
+
+    targets = [(None, args.checkpoint)] if args.checkpoint else epoch_checkpoints(args.out)
+    if not targets:
+        print(f"No iter_epoch_N checkpoints in {args.out}", file=sys.stderr)
+        return 2
+    status = 0
+    for epoch, ckpt in targets:
+        name = f"epoch_{epoch}" if epoch is not None else Path(ckpt).name
+        cmd = [sys.executable, "tools/export_model.py", "-c", CONFIG, "-o",
+               *export_overrides(ckpt, args.out / "inference" / name)]
+        if args.dry_run:
+            print(" ".join(cmd))
+            continue
+        status = run(cmd, repo, log) or status
+    return status
+
+
+if __name__ == "__main__":
+    sys.exit(main())

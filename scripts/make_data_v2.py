@@ -50,7 +50,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from indian_mirage.charset import build_charset  # noqa: E402
 from indian_mirage.fonts import MANIFEST, load_fonts, read_manifest  # noqa: E402
 from indian_mirage.text import normalize  # noqa: E402
-from indian_mirage.textgen import SignTextGenerator, collect_wiki_lines  # noqa: E402
+from indian_mirage.textgen import SignTextGenerator, collect_wiki_lines, word_span  # noqa: E402
 
 DEFAULT_MIX = "wiki_hi=0.33,wiki_mr=0.14,sign=0.43,english=0.10"
 FONT_CATEGORY_WEIGHTS = {"sans_serif": 0.38, "serif": 0.22, "display": 0.28, "handwriting": 0.12}
@@ -127,10 +127,17 @@ def iter_text_file(path: Path) -> Iterator[str]:
 
 
 def collect_texts(counts: dict[str, int], rng: random.Random, keep: TextFilter, seed: int,
-                  text_files: dict[str, Optional[Path]]) -> tuple[list[tuple[str, str]], dict]:
-    """[(text, source)] in shuffled order, plus notes on where text came from."""
+                  text_files: dict[str, Optional[Path]], span_rate: float = 0.0) -> tuple[list[tuple[str, str]], dict]:
+    """[(text, source)] in shuffled order, plus notes on where text came from.
+
+    With ``span_rate`` > 0 that share of lines is cut to a 1-3 word span (see textgen.SPAN_WEIGHTS),
+    so crop lengths look like the detector's boxes.
+    """
     items: list[tuple[str, str]] = []
     notes: dict = {}
+
+    def span(text: str) -> str:
+        return word_span(text, rng) if span_rate and rng.random() < span_rate else text
     for source in ("wiki_hi", "wiki_mr"):
         n = counts.get(source, 0)
         if not n:
@@ -139,8 +146,8 @@ def collect_texts(counts: dict[str, int], rng: random.Random, keep: TextFilter, 
         texts = iter_text_file(path) if path else iter_wikipedia(WIKI_CONFIGS[source], seed)
         notes[source] = str(path) if path else f"wikimedia/wikipedia {WIKI_CONFIGS[source]} (CC BY-SA 3.0)"
         # collect_wiki_lines checks the charset; keep() adds the length/test-label checks
-        lines = [t for t in collect_wiki_lines(texts, n * 2, rng, keep.allowed, keep.min_chars, keep.max_chars)
-                 if keep(t)][:n]
+        lines = [t for t in (keep(span(t)) for t in collect_wiki_lines(texts, n * 2, rng, keep.allowed,
+                                                                        keep.min_chars, keep.max_chars)) if t][:n]
         if len(lines) < n:
             print(f"WARNING: only {len(lines)}/{n} {source} lines found", file=sys.stderr)
         items += [(t, source) for t in lines]
@@ -153,7 +160,7 @@ def collect_texts(counts: dict[str, int], rng: random.Random, keep: TextFilter, 
         while len(got) < n and tries < n * 20:
             tries += 1
             text, kind = maker()
-            text = keep(text)
+            text = keep(span(text))
             if text:
                 got.append((text, f"{source}:{kind}" if source == "sign" else source))
         items += got
@@ -238,7 +245,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--hi-text", type=Path, help="Hindi text file instead of streaming Hindi Wikipedia")
     ap.add_argument("--mr-text", type=Path, help="Marathi text file instead of streaming Marathi Wikipedia")
     ap.add_argument("--min-chars", type=int, default=1)
-    ap.add_argument("--max-chars", type=int, default=40)
+    ap.add_argument("--max-chars", type=int, default=40, help="25 for PaddleOCR fine-tuning (its max_text_length)")
+    ap.add_argument("--span-rate", type=float, default=0.75,
+                    help="share of lines cut to a 1-3 word span, like detector boxes (0 = whole lines)")
     ap.add_argument("--exclude-labels", type=Path, help="folder of test labels (.txt) to keep out of training")
     ap.add_argument("--restrict-dict", type=Path, help="keep only lines whose characters are in this dictionary")
     ap.add_argument("--val", type=int, default=0, help="last N samples go to labels_val.txt")
@@ -270,7 +279,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     mix = parse_mix(args.mix)
     counts = {k: round(args.n * w) for k, w in mix.items()}
     counts[max(counts, key=counts.get)] += args.n - sum(counts.values())
-    items, notes = collect_texts(counts, rng, keep, args.seed, {"wiki_hi": args.hi_text, "wiki_mr": args.mr_text})
+    items, notes = collect_texts(counts, rng, keep, args.seed, {"wiki_hi": args.hi_text, "wiki_mr": args.mr_text},
+                                 args.span_rate)
     print(f"{len(items)} lines of text ({dict(Counter(s.split(':')[0] for _, s in items))}), "
           f"{sum(keep.drops.values())} dropped by the filter: {dict(keep.drops)}")
 

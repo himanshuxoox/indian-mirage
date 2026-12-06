@@ -26,9 +26,9 @@ v1.0 targets (Hindi + English, Devanagari + Latin):
 
 **Phase 1: recognizer** (in progress, gate: matched CER 15% or lower on the 110 photos with the same detector)
 
-- [x] Fixed-detector eval: PP-OCRv5 boxes and crops cached once, any recognizer scored on the same crops (code; first Kaggle run pending)
-- [x] Synthetic data v2 generator: 68 OFL Devanagari font families, Hindi + Marathi Wikipedia, signboard text, photo effects (code; first Kaggle run pending)
-- [ ] Track A: fine-tune PaddleOCR's Devanagari recognizer on data v2
+- [x] Fixed-detector eval: PP-OCRv5 boxes and crops cached once (2,232 crops), any recognizer scored on the same crops; checked on Kaggle: cached texts give 19.17% again and PaddleOCR reads all 2,232 saved crops exactly as in its pipeline
+- [x] Synthetic data v2 generator: 68 OFL Devanagari font families, Hindi + Marathi Wikipedia, signboard text, photo effects; most lines cut to 1-3 words like detector boxes (first 2,000-crop sample checked on Kaggle)
+- [ ] Track A: fine-tune PaddleOCR's Devanagari recognizer on data v2 (code + Kaggle GPU notebook ready, checked end to end on CPU)
 - [ ] Track B: our own CRNN + CTC on data v2
 - [ ] BSTD Hindi test words as a second benchmark
 
@@ -58,9 +58,11 @@ scripts/
   eval_fixed_det.py     Phase 1: score a recognizer on the cached crops (matched CER)
   download_fonts.py     fetch the data v2 fonts (data/fonts_v2.csv) into fonts/v2/
   make_data_v2.py       render synthetic data v2 (PaddleOCR label format + per-sample log)
+  track_a_paddle.py     Track A: fine-tune PaddleOCR's Devanagari recognizer, export every epoch
 notebooks/
   phase0_baseline_kaggle.ipynb   the whole of Phase 0 on Kaggle
   phase1_kaggle.ipynb            Phase 1 week 2: detector cache, eval checks, data v2 sample
+  phase1_track_a_kaggle.ipynb    Track A on a Kaggle GPU: data v2, fine-tune, score every epoch
 data/fonts_v2.csv       the 128 font files (68 families) used by data v2
 data/test_photos/       real test photos + labels (not committed), labelling rules
 tests/                  pytest suite
@@ -70,7 +72,7 @@ tests/                  pytest suite
 
 ```bash
 pip install -r requirements.txt
-python -m pytest -q                       # 48 tests, no GPU needed
+python -m pytest -q                       # 50 tests, no GPU needed
 
 # 1. Our own synthetic Hindi lines (needs Pillow with Raqm; fonts download into fonts/)
 python scripts/make_synthetic_lines.py --source wikipedia --n 300 --out data/synth_hindi_lines
@@ -97,6 +99,16 @@ python scripts/eval_fixed_det.py --cache outputs/det_cache --labels data/test_ph
 # synthetic data v2
 python scripts/download_fonts.py
 python scripts/make_data_v2.py --n 2000 --out data/synth_v2_sample --exclude-labels data/test_photos
+```
+
+Track A (needs a GPU and a clone of the PaddleOCR repo for its training code):
+
+```bash
+python scripts/make_data_v2.py --n 202000 --val 2000 --max-chars 25 --out data/synth_v2 --exclude-labels data/test_photos
+python scripts/track_a_paddle.py train --repo PaddleOCR --data data/synth_v2 --out outputs/track_a --epochs 8
+python scripts/track_a_paddle.py export --repo PaddleOCR --out outputs/track_a
+python scripts/eval_fixed_det.py --cache outputs/det_cache --labels data/test_photos --recognizer paddle \
+    --rec-model-dir outputs/track_a/inference/epoch_8
 ```
 
 `--exclude-labels` drops every generated line that equals a test label line or contains one of 12+ characters,

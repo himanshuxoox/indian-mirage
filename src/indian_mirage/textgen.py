@@ -59,6 +59,24 @@ def wiki_chunks(text: str, rng: random.Random, min_chars: int = 2, max_chars: in
                 yield chunk
 
 
+# How many words a crop holds. PP-OCRv5's detector mostly draws one box per word or short
+# phrase: on the 110 test photos the text PaddleOCR read per box has a median of 5 characters
+# (p90 13, p99 34; only lengths were used, not the labels). Full template lines are much longer,
+# so make_data_v2.py cuts most lines down to a 1-3 word span with these weights.
+SPAN_WEIGHTS = {1: 0.60, 2: 0.30, 3: 0.10}
+
+
+def word_span(text: str, rng: random.Random, weights: Optional[dict] = None) -> str:
+    """A random run of 1-3 consecutive words from ``text`` (the whole text if it is shorter)."""
+    weights = weights or SPAN_WEIGHTS
+    words = text.split()
+    k = rng.choices(list(weights), weights=list(weights.values()))[0]
+    if len(words) <= k:
+        return text
+    start = rng.randrange(len(words) - k + 1)
+    return " ".join(words[start:start + k])
+
+
 def collect_wiki_lines(texts: Iterable[str], n: int, rng: random.Random, allowed: set,
                        min_chars: int = 2, max_chars: int = 40, max_per_text: int = 6,
                        min_devanagari: float = 0.6) -> list[str]:
