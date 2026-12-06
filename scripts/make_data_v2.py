@@ -115,6 +115,10 @@ class TextFilter:
 
 
 def iter_wikipedia(config: str, seed: int) -> Iterator[str]:
+    # We only read text. Without these, `datasets` imports PyTorch when it is installed, and on
+    # Kaggle after `pip install paddlepaddle-gpu` that import fails (Paddle replaces NCCL).
+    for var in ("USE_TORCH", "USE_TF", "USE_JAX"):
+        os.environ.setdefault(var, "0")
     from datasets import load_dataset
     ds = load_dataset("wikimedia/wikipedia", config, split="train", streaming=True)
     for row in ds.shuffle(seed=seed, buffer_size=5000):
