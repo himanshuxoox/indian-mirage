@@ -24,11 +24,13 @@ v1.0 targets (Hindi + English, Devanagari + Latin):
 - [x] PaddleOCR baseline on the real photos, final labels: **matched CER 19.2%** (shop boards 20.9%, road signs 14.5%), plain CER 61.3%, bag F1 50.5%, 32.9 s/photo on Kaggle CPU
 - [ ] IndicPixel/BhartiOCR baseline (gated; access requested)
 
-**Phase 1: recognizer** (in progress, gate: matched CER 15% or lower on the 110 photos with the same detector)
+**Phase 1: recognizer** (in progress, gate: matched CER 15% or lower on the 110 photos with the same detector, reached by Track A; BSTD Hindi words still to check)
 
 - [x] Fixed-detector eval: PP-OCRv5 boxes and crops cached once (2,232 crops), any recognizer scored on the same crops; checked on Kaggle: cached texts give 19.17% again and PaddleOCR reads all 2,232 saved crops exactly as in its pipeline
 - [x] Synthetic data v2 generator: 68 OFL Devanagari font families, Hindi + Marathi + English Wikipedia, signboard text, photo effects; most lines cut to 1-3 words like detector boxes (first 2,000-crop sample checked on Kaggle)
-- [ ] Track A: fine-tune PaddleOCR's Devanagari recognizer on data v2. Round 1 on Kaggle (150k crops, 3 epochs, one T4): matched CER 19.17% → 16.42% / 15.59% / **15.30%**, 0.3 points short of the gate. Round 2 (from round 1's epoch 3, 4 epochs, both GPUs) is next, with data changes from round 1's errors: English Wikipedia lines, board-style े/ै and ो/ौ spellings, fewer Devanagari digits and ₹
+- [x] Track A: fine-tune PaddleOCR's Devanagari recognizer on data v2 (7.8 MB model). **Matched CER 19.17% → 14.68%, under the 15% gate** (round 2, 2026-12-07). Both rounds started from the official weights on Kaggle:
+  - Round 1: 150k crops, 3 epochs, one T4: 16.42% / 15.59% / 15.30%
+  - Round 2: 152k new crops with data changes from round 1's errors (English Wikipedia lines, board-style े/ै and ो/ौ spellings, fewer Devanagari digits and ₹), 4 epochs, two T4s: 16.15% / 15.09% / 14.92% / **14.68%** (the last epoch is the best, so no epoch was picked by its test score)
 - [ ] Track B: our own CRNN + CTC on data v2
 - [ ] BSTD Hindi test words as a second benchmark
 
