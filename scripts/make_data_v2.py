@@ -4,8 +4,8 @@
 What is new compared with make_synthetic_lines.py (data v1):
   * 68 OFL Devanagari font families (sans, serif, display, handwriting) instead of 2 Noto fonts;
     a line only goes to a font that has every glyph it needs
-  * text mix: Hindi Wikipedia + Marathi Wikipedia chunks (1 word to a full line) and
-    signboard lines (shop names, owners, phone numbers, addresses, timings, prices, doctors,
+  * text mix: Hindi, Marathi and English Wikipedia chunks (1 word to a full line; English in
+    signboard casing, mostly CAPITALS) and signboard lines (shop names, owners, phone numbers, addresses, timings, prices, doctors,
     notices, road signs) in Hindi, Marathi and English, with Devanagari digits and मो०-style
     abbreviations
   * board colours, outlines, shadows, cut-off neighbouring lines, perspective, blur, low
@@ -29,7 +29,9 @@ Examples:
 --exclude-labels drops every line that equals a test label line or contains one of 12+ characters,
 so the test photos stay unseen. --restrict-dict keeps only lines whose characters are all in a
 PaddleOCR dictionary (needed for Track A: PaddleOCR silently drops unknown characters from labels).
-Wikipedia text: CC BY-SA 3.0 (wikimedia/wikipedia 20231101.hi / .mr). Fonts: SIL OFL.
+--matra-swap-rate swaps one े/ै/ो/ौ in that share of Devanagari lines (boards write सैक्टर, डैस्क),
+so the model reads what is painted instead of the dictionary spelling.
+Wikipedia text: CC BY-SA 3.0 (wikimedia/wikipedia 20231101.hi / .mr / .en). Fonts: SIL OFL.
 """
 
 from __future__ import annotations
@@ -50,11 +52,14 @@ sys.path.insert(0, str(ROOT / "src"))
 from indian_mirage.charset import build_charset  # noqa: E402
 from indian_mirage.fonts import MANIFEST, load_fonts, read_manifest  # noqa: E402
 from indian_mirage.text import normalize  # noqa: E402
-from indian_mirage.textgen import SignTextGenerator, collect_wiki_lines, word_span  # noqa: E402
+from indian_mirage.textgen import (SignTextGenerator, collect_wiki_lines, english_case,  # noqa: E402
+                                   swap_matra, word_span)
 
-DEFAULT_MIX = "wiki_hi=0.33,wiki_mr=0.14,sign=0.43,english=0.10"
+# Round 1 used wiki_hi .33, wiki_mr .14, sign .43, english .10. Its English came only from templates
+# (~150 words) and English test lines did not improve (11.1% -> 11.4%), so English Wikipedia joined.
+DEFAULT_MIX = "wiki_hi=0.31,wiki_mr=0.13,sign=0.42,english=0.06,wiki_en=0.08"
 FONT_CATEGORY_WEIGHTS = {"sans_serif": 0.38, "serif": 0.22, "display": 0.28, "handwriting": 0.12}
-WIKI_CONFIGS = {"wiki_hi": "20231101.hi", "wiki_mr": "20231101.mr"}
+WIKI_CONFIGS = {"wiki_hi": "20231101.hi", "wiki_mr": "20231101.mr", "wiki_en": "20231101.en"}
 WATCH_CHARS = "ळॅॲऑॉ़ँ०१२३४५६७८९₹।॥"
 
 
@@ -63,7 +68,7 @@ def parse_mix(text: str) -> dict[str, float]:
     for part in text.split(","):
         key, _, value = part.partition("=")
         key = key.strip()
-        if key not in ("wiki_hi", "wiki_mr", "sign", "english"):
+        if key not in ("wiki_hi", "wiki_mr", "wiki_en", "sign", "english"):
             raise ValueError(f"unknown source {key!r} in --mix")
         mix[key] = float(value)
     total = sum(mix.values())
@@ -131,29 +136,56 @@ def iter_text_file(path: Path) -> Iterator[str]:
 
 
 def collect_texts(counts: dict[str, int], rng: random.Random, keep: TextFilter, seed: int,
-                  text_files: dict[str, Optional[Path]], span_rate: float = 0.0) -> tuple[list[tuple[str, str]], dict]:
+                  text_files: dict[str, Optional[Path]], span_rate: float = 0.0,
+                  matra_swap_rate: float = 0.0) -> tuple[list[tuple[str, str]], dict]:
     """[(text, source)] in shuffled order, plus notes on where text came from.
 
     With ``span_rate`` > 0 that share of lines is cut to a 1-3 word span (see textgen.SPAN_WEIGHTS),
-    so crop lengths look like the detector's boxes.
+    so crop lengths look like the detector's boxes. ``matra_swap_rate``: share of Devanagari lines
+    with one े/ै/ो/ौ swapped (textgen.swap_matra; lines without these signs stay as they are).
     """
     items: list[tuple[str, str]] = []
-    notes: dict = {}
+    notes: dict = {"matra_swapped": 0}
+    counts = dict(counts)
 
     def span(text: str) -> str:
         return word_span(text, rng) if span_rate and rng.random() < span_rate else text
-    for source in ("wiki_hi", "wiki_mr"):
+
+    def swap(text: str) -> str:
+        if matra_swap_rate and rng.random() < matra_swap_rate:
+            new = swap_matra(text, rng)
+            notes["matra_swapped"] += new != text
+            return new
+        return text
+
+    for source in ("wiki_hi", "wiki_mr", "wiki_en"):
         n = counts.get(source, 0)
         if not n:
             continue
         path = text_files.get(source)
-        texts = iter_text_file(path) if path else iter_wikipedia(WIKI_CONFIGS[source], seed)
+        english = source == "wiki_en"
         notes[source] = str(path) if path else f"wikimedia/wikipedia {WIKI_CONFIGS[source]} (CC BY-SA 3.0)"
         # collect_wiki_lines checks the charset; keep() adds the length/test-label checks
-        lines = [t for t in (keep(span(t)) for t in collect_wiki_lines(texts, n * 2, rng, keep.allowed,
-                                                                        keep.min_chars, keep.max_chars)) if t][:n]
+        try:
+            texts = iter_text_file(path) if path else iter_wikipedia(WIKI_CONFIGS[source], seed)
+            found = collect_wiki_lines(texts, n * 2, rng, keep.allowed, keep.min_chars, keep.max_chars,
+                                       min_devanagari=0.0 if english else 0.6, min_latin=0.6 if english else 0.0)
+        except Exception as e:  # noqa: BLE001
+            if not english:
+                raise
+            # English is a small share: a download problem should not stop a training run
+            print(f"WARNING: English Wikipedia failed ({type(e).__name__}: {e}); "
+                  f"using English sign templates instead", file=sys.stderr)
+            notes[source] = f"failed: {type(e).__name__}"
+            found = []
+        if english:
+            lines = [t for t in (keep(english_case(span(t), rng)) for t in found) if t][:n]
+        else:
+            lines = [t for t in (keep(swap(span(t))) for t in found) if t][:n]
         if len(lines) < n:
             print(f"WARNING: only {len(lines)}/{n} {source} lines found", file=sys.stderr)
+            if english:
+                counts["english"] = counts.get("english", 0) + n - len(lines)
         items += [(t, source) for t in lines]
 
     gen = SignTextGenerator(rng)
@@ -164,7 +196,7 @@ def collect_texts(counts: dict[str, int], rng: random.Random, keep: TextFilter, 
         while len(got) < n and tries < n * 20:
             tries += 1
             text, kind = maker()
-            text = keep(span(text))
+            text = keep(swap(span(text)) if source == "sign" else span(text))
             if text:
                 got.append((text, f"{source}:{kind}" if source == "sign" else source))
         items += got
@@ -248,6 +280,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--mix", default=DEFAULT_MIX, help=f"source weights (default {DEFAULT_MIX})")
     ap.add_argument("--hi-text", type=Path, help="Hindi text file instead of streaming Hindi Wikipedia")
     ap.add_argument("--mr-text", type=Path, help="Marathi text file instead of streaming Marathi Wikipedia")
+    ap.add_argument("--en-text", type=Path, help="English text file instead of streaming English Wikipedia")
+    ap.add_argument("--matra-swap-rate", type=float, default=0.2,
+                    help="share of Devanagari lines with one े/ै/ो/ौ swapped, like board spellings (0 = off)")
     ap.add_argument("--min-chars", type=int, default=1)
     ap.add_argument("--max-chars", type=int, default=40, help="25 for PaddleOCR fine-tuning (its max_text_length)")
     ap.add_argument("--span-rate", type=float, default=0.75,
@@ -283,8 +318,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     mix = parse_mix(args.mix)
     counts = {k: round(args.n * w) for k, w in mix.items()}
     counts[max(counts, key=counts.get)] += args.n - sum(counts.values())
-    items, notes = collect_texts(counts, rng, keep, args.seed, {"wiki_hi": args.hi_text, "wiki_mr": args.mr_text},
-                                 args.span_rate)
+    items, notes = collect_texts(counts, rng, keep, args.seed,
+                                 {"wiki_hi": args.hi_text, "wiki_mr": args.mr_text, "wiki_en": args.en_text},
+                                 args.span_rate, args.matra_swap_rate)
     print(f"{len(items)} lines of text ({dict(Counter(s.split(':')[0] for _, s in items))}), "
           f"{sum(keep.drops.values())} dropped by the filter: {dict(keep.drops)}")
 

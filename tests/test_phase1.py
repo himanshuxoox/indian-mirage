@@ -271,9 +271,11 @@ def test_make_data_v2_end_to_end(tmp_path):
     hi.write_text("भारत एक विशाल देश है। यहाँ अनेक भाषाएँ बोली जाती हैं। गंगा हिमालय से निकलती है।\n" * 3,
                   encoding="utf-8")
     mr.write_text("महाराष्ट्र हे मोठे राज्य आहे. शेतकरी ज्वारी व डाळी पिकवतात.\n" * 3, encoding="utf-8")
+    en = tmp_path / "en.txt"
+    en.write_text("The light of the sun falls on the river near the old market road.\n" * 3, encoding="utf-8")
     out = tmp_path / "v2"
     args = ["--n", "40", "--out", str(out), "--fonts-dir", str(FONT_DIR), "--hi-text", str(hi),
-            "--mr-text", str(mr), "--workers", "1", "--val", "5", "--preview", "10"]
+            "--mr-text", str(mr), "--en-text", str(en), "--workers", "1", "--val", "5", "--preview", "10"]
     assert main(args) == 0
     train = (out / "labels.txt").read_text(encoding="utf-8").splitlines()
     val = (out / "labels_val.txt").read_text(encoding="utf-8").splitlines()
@@ -287,6 +289,37 @@ def test_make_data_v2_end_to_end(tmp_path):
     out2 = tmp_path / "v2b"
     assert main(args[:3] + [str(out2)] + args[4:]) == 0
     assert (out2 / "labels.txt").read_text(encoding="utf-8") == "\n".join(train) + "\n"
+    assert report["sources"].get("wiki_en") and "matra_swapped" in report["text_from"]
+
+
+def test_matra_swap_english_case_and_latin_filter():
+    import random
+    from indian_mirage.textgen import collect_wiki_lines, english_case, latin_share, swap_matra
+    from indian_mirage.charset import build_charset
+    rng = random.Random(0)
+    outs = {swap_matra("सेक्टर नोएडा", rng) for _ in range(50)}
+    assert outs == {"सैक्टर नोएडा", "सेक्टर नौएडा"}  # ए is a vowel letter, not a sign: never swapped
+    assert swap_matra("राम", rng) == "राम"
+    cases = {english_case("greater noida road", rng) for _ in range(200)}
+    assert cases == {"GREATER NOIDA ROAD", "Greater Noida Road", "greater noida road"}
+    assert latin_share("NOIDA 12") == 5 / 7 and latin_share("नोएडा") == 0
+    allowed = set(build_charset()[1:])
+    text = "Welcome to Noida. नोएडा में आपका स्वागत है। Sector 62 market road and the main gate."
+    en = collect_wiki_lines([text], 50, random.Random(0), allowed, min_devanagari=0.0, min_latin=0.6)
+    assert en and all(latin_share(t) >= 0.6 for t in en)
+
+
+def test_english_wikipedia_failure_falls_back_to_templates(tmp_path, capsys):
+    import random
+    from collections import Counter
+    from make_data_v2 import TextFilter, collect_texts
+    from indian_mirage.charset import build_charset
+    keep = TextFilter(set(build_charset()[1:]), 1, 25, set(), [])
+    items, notes = collect_texts({"wiki_en": 20, "sign": 10}, random.Random(0), keep, 0,
+                                 {"wiki_en": tmp_path / "missing.txt"}, matra_swap_rate=0.5)
+    sources = Counter(s.split(":")[0] for _, s in items)
+    assert sources["english"] == 20 and sources["sign"] == 10 and "wiki_en" not in sources
+    assert notes["wiki_en"].startswith("failed") and "English Wikipedia failed" in capsys.readouterr().err
 
 
 def test_word_span_cuts_lines_to_detector_sized_pieces():
@@ -326,3 +359,32 @@ def test_track_a_overrides_and_checkpoints(tmp_path):
     (out / "latest.pdparams").write_bytes(b"")
     assert main(["train", "--repo", str(tmp_path), "--data", str(data), "--out", str(out), "--dry-run", "--resume"]) == 0
     assert f"Global.checkpoints={(out / 'latest').resolve()}" in (out / "train_command.txt").read_text(encoding="utf-8")
+    assert "Global.distributed=false" in command and "paddle.distributed.launch" not in command
+
+    # round 2: two GPUs, starting from a round-1 checkpoint
+    start = tmp_path / "round1" / "iter_epoch_3"
+    assert main(["train", "--repo", str(tmp_path), "--data", str(data), "--out", str(out), "--dry-run",
+                 "--gpus", "2", "--pretrained", str(start)]) == 0
+    command = (out / "train_command.txt").read_text(encoding="utf-8")
+    assert "-m paddle.distributed.launch --gpus 0,1 --log_dir" in command
+    assert command.index("paddle.distributed.launch") < command.index("tools/train.py")
+    assert "Global.distributed=true" in command and f"Global.pretrained_model={start}" in command
+    assert main(["train", "--repo", str(tmp_path), "--data", str(data), "--out", str(out), "--dry-run",
+                 "--gpus", "2", "--cpu"]) == 0
+    assert "paddle.distributed.launch" not in (out / "train_command.txt").read_text(encoding="utf-8")
+
+
+def test_track_a_export_named_checkpoint(tmp_path, capsys):
+    from track_a_paddle import main
+    start = tmp_path / "round1" / "iter_epoch_3"
+    (tmp_path / "tools").mkdir()
+    (tmp_path / "tools" / "train.py").write_text("", encoding="utf-8")
+    assert main(["export", "--repo", str(tmp_path), "--out", str(tmp_path / "out"), "--checkpoint", str(start)]) == 2
+    assert "iter_epoch_3.pdparams not found" in capsys.readouterr().err
+    start.parent.mkdir()
+    Path(f"{start}.pdparams").write_bytes(b"")
+    capsys.readouterr()
+    assert main(["export", "--repo", str(tmp_path), "--out", str(tmp_path / "out"), "--checkpoint", str(start),
+                 "--name", "start", "--dry-run"]) == 0
+    printed = capsys.readouterr().out
+    assert f"Global.save_inference_dir={(tmp_path / 'out' / 'inference' / 'start').resolve()}" in printed

@@ -27,8 +27,8 @@ v1.0 targets (Hindi + English, Devanagari + Latin):
 **Phase 1: recognizer** (in progress, gate: matched CER 15% or lower on the 110 photos with the same detector)
 
 - [x] Fixed-detector eval: PP-OCRv5 boxes and crops cached once (2,232 crops), any recognizer scored on the same crops; checked on Kaggle: cached texts give 19.17% again and PaddleOCR reads all 2,232 saved crops exactly as in its pipeline
-- [x] Synthetic data v2 generator: 68 OFL Devanagari font families, Hindi + Marathi Wikipedia, signboard text, photo effects; most lines cut to 1-3 words like detector boxes (first 2,000-crop sample checked on Kaggle)
-- [ ] Track A: fine-tune PaddleOCR's Devanagari recognizer on data v2 (code + Kaggle GPU notebook ready, checked end to end on CPU)
+- [x] Synthetic data v2 generator: 68 OFL Devanagari font families, Hindi + Marathi + English Wikipedia, signboard text, photo effects; most lines cut to 1-3 words like detector boxes (first 2,000-crop sample checked on Kaggle)
+- [ ] Track A: fine-tune PaddleOCR's Devanagari recognizer on data v2. Round 1 on Kaggle (150k crops, 3 epochs, one T4): matched CER 19.17% → 16.42% / 15.59% / **15.30%**, 0.3 points short of the gate. Round 2 (from round 1's epoch 3, 4 epochs, both GPUs) is next, with data changes from round 1's errors: English Wikipedia lines, board-style े/ै and ो/ौ spellings, fewer Devanagari digits and ₹
 - [ ] Track B: our own CRNN + CTC on data v2
 - [ ] BSTD Hindi test words as a second benchmark
 
@@ -72,7 +72,7 @@ tests/                  pytest suite
 
 ```bash
 pip install -r requirements.txt
-python -m pytest -q                       # 50 tests, no GPU needed
+python -m pytest -q                       # 53 tests, no GPU needed
 
 # 1. Our own synthetic Hindi lines (needs Pillow with Raqm; fonts download into fonts/)
 python scripts/make_synthetic_lines.py --source wikipedia --n 300 --out data/synth_hindi_lines
@@ -111,6 +111,13 @@ python scripts/eval_fixed_det.py --cache outputs/det_cache --labels data/test_ph
     --rec-model-dir outputs/track_a/inference/epoch_8
 ```
 
+Continue from an earlier checkpoint on two GPUs (`--batch` is per GPU; this runs `paddle.distributed.launch`):
+
+```bash
+python scripts/track_a_paddle.py train --repo PaddleOCR --data data/synth_v2_seed1 --out outputs/track_a_r2 \
+    --epochs 4 --batch 80 --gpus 2 --pretrained outputs/track_a/iter_epoch_3
+```
+
 `--exclude-labels` drops every generated line that equals a test label line or contains one of 12+ characters,
 so the test photos stay unseen. All 233 characters of our charset are in PaddleOCR's Devanagari dictionary,
 so data v2 labels also work for fine-tuning PaddleOCR (Track A).
@@ -130,6 +137,7 @@ The baseline runs with oneDNN off: PaddlePaddle 3.3 has a CPU bug where every pr
 | [Hindi Wikipedia](https://huggingface.co/datasets/wikimedia/wikipedia) (`20231101.hi`) | Text for our synthetic lines | CC BY-SA 3.0 |
 | Noto Sans / Serif Devanagari | Fonts for synthetic lines | SIL Open Font License |
 | [Marathi Wikipedia](https://huggingface.co/datasets/wikimedia/wikipedia) (`20231101.mr`) | Text for data v2 | CC BY-SA 3.0 |
+| [English Wikipedia](https://huggingface.co/datasets/wikimedia/wikipedia) (`20231101.en`) | English text for data v2 | CC BY-SA 3.0 |
 | [Google Fonts](https://github.com/google/fonts) Devanagari families (68, listed in `data/fonts_v2.csv`) | Fonts for data v2 | SIL Open Font License |
 | [IndicPixel / BhartiOCR](https://huggingface.co/datasets/Faizaniqbal/BhartiOCR) | 13.25M synthetic samples, 23 Indic languages | Gated; GitHub says Apache 2.0, the HF card says "other": read the terms before training |
 | [IndicOCR](https://huggingface.co/bodhan-ai/indic-ocr) | Benchmark | Indic Open Model License v1.0 |

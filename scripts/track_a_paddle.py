@@ -12,6 +12,7 @@ Needs a clone of the PaddleOCR repo (training code is not in the pip package):
 
 Examples:
     python scripts/track_a_paddle.py train --repo PaddleOCR --data data/synth_v2 --out outputs/track_a --epochs 8
+    python scripts/track_a_paddle.py train ... --gpus 2 --pretrained outputs/round1/iter_epoch_3   # round 2, both GPUs
     python scripts/track_a_paddle.py export --repo PaddleOCR --out outputs/track_a      # every iter_epoch_N
     python scripts/eval_fixed_det.py --cache outputs/det_cache --labels data/test_photos \
         --recognizer paddle --rec-model-dir outputs/track_a/inference/epoch_8 --device gpu:0
@@ -20,9 +21,13 @@ data v2 for this track must be made with --max-chars 25: the config's max_text_l
 PaddleOCR skips longer labels.
 
 Memory: the official config's batch of 128 ran out of memory on a 15 GB T4 at the first step
-(training-time PPLCNetV3 keeps several branches per block). Measured on CPU: about 1 GB plus
-0.16 GB per image, so the default here is 48 (about 9-10 GB). The sampler keeps pixels per batch
-constant, so 48 is the batch at 32x320 and fewer images go into 48x320 and 64x320 batches.
+(training-time PPLCNetV3 keeps several branches per block). Batch 80 used 10.0 GB (14.2 GB reserved)
+on a T4 in round 1; the default here stays at a safe 48. The sampler keeps pixels per batch
+constant, so the batch is the one at 32x320 and fewer images go into 48x320 and 64x320 batches.
+With --gpus N the batch is per GPU, so each step sees N times as many images.
+
+Round 1 on Kaggle (one T4, batch 80, 150k crops, 3 epochs, lr 1e-4): about 48 images/s, 51 min per
+epoch; matched CER 19.17% (official) -> 16.42% / 15.59% / 15.30% after epochs 1 / 2 / 3.
 """
 
 from __future__ import annotations
@@ -42,13 +47,14 @@ PRETRAINED = ("https://paddle-model-ecology.bj.bcebos.com/paddlex/official_pretr
 
 def train_overrides(data_dir: Path, out_dir: Path, epochs: int = 8, lr: float = 1e-4, batch: int = 48,
                     workers: int = 4, gpu: bool = True, eval_every: int = 2000,
-                    pretrained: Optional[str] = PRETRAINED, warmup_epochs: float = 1.0) -> list[str]:
+                    pretrained: Optional[str] = PRETRAINED, warmup_epochs: float = 1.0,
+                    distributed: bool = False) -> list[str]:
     """The -o overrides for PaddleOCR's tools/train.py (fine-tuning settings)."""
     data_dir, out_dir = Path(data_dir).resolve(), Path(out_dir).resolve()
     train_list, val_list = data_dir / "labels.txt", data_dir / "labels_val.txt"
     opts = [
         f"Global.use_gpu={str(gpu).lower()}",
-        "Global.distributed=false",
+        f"Global.distributed={str(distributed).lower()}",
         f"Global.epoch_num={epochs}",
         f"Global.save_model_dir={out_dir}",
         "Global.save_epoch_step=1",
@@ -69,6 +75,16 @@ def train_overrides(data_dir: Path, out_dir: Path, epochs: int = 8, lr: float = 
     if pretrained:
         opts.append(f"Global.pretrained_model={pretrained}")
     return opts
+
+
+def train_command(opts: list[str], gpus: int = 1, log_dir: Optional[Path] = None) -> list[str]:
+    """tools/train.py on one device, or under paddle.distributed.launch on GPUs 0..gpus-1."""
+    if gpus <= 1:
+        return [sys.executable, "tools/train.py", "-c", CONFIG, "-o", *opts]
+    launch = [sys.executable, "-m", "paddle.distributed.launch", "--gpus", ",".join(str(i) for i in range(gpus))]
+    if log_dir:
+        launch += ["--log_dir", str(Path(log_dir).resolve())]
+    return [*launch, "tools/train.py", "-c", CONFIG, "-o", *opts]
 
 
 def export_overrides(checkpoint: Path, inference_dir: Path, gpu: bool = False) -> list[str]:
@@ -110,11 +126,13 @@ def main(argv: Optional[list[str]] = None) -> int:
     tr.add_argument("--epochs", type=int, default=8)
     tr.add_argument("--lr", type=float, default=1e-4, help="peak learning rate (training from scratch uses 5e-4)")
     tr.add_argument("--batch", type=int, default=48,
-                    help="batch at the smallest scale (32x320); 128 needs about 25 GB, 48 fits a 15 GB T4")
+                    help="batch per GPU at the smallest scale (32x320); 128 runs out of memory on a 15 GB T4, 80 fits")
+    tr.add_argument("--gpus", type=int, default=1, help="GPUs to train on (more than 1 uses paddle.distributed.launch)")
     tr.add_argument("--workers", type=int, default=4)
     tr.add_argument("--eval-every", type=int, default=2000, help="iterations between synthetic-val evaluations")
     tr.add_argument("--warmup-epochs", type=float, default=1.0)
-    tr.add_argument("--pretrained", default=PRETRAINED, help="weights to start from ('' = from scratch)")
+    tr.add_argument("--pretrained", default=PRETRAINED,
+                    help="weights to start from: URL or checkpoint prefix such as round1/iter_epoch_3 ('' = from scratch)")
     tr.add_argument("--resume", action="store_true",
                     help="continue from OUT/latest (model, optimizer, epoch) if it exists, e.g. after a session restart")
     tr.add_argument("--cpu", action="store_true")
@@ -123,6 +141,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     ex.add_argument("--repo", type=Path, required=True)
     ex.add_argument("--out", type=Path, default=Path("outputs/track_a"))
     ex.add_argument("--checkpoint", type=Path, help="one checkpoint prefix (default: every iter_epoch_N)")
+    ex.add_argument("--name", help="inference folder name for --checkpoint (default: the checkpoint's name)")
     ex.add_argument("--dry-run", action="store_true")
     args = ap.parse_args(argv)
 
@@ -137,23 +156,28 @@ def main(argv: Optional[list[str]] = None) -> int:
         if not (args.data / "labels.txt").exists():
             print(f"{args.data}/labels.txt not found: make data v2 first", file=sys.stderr)
             return 2
+        gpus = 1 if args.cpu else max(1, args.gpus)
         opts = train_overrides(args.data, args.out, args.epochs, args.lr, args.batch, args.workers,
-                               not args.cpu, args.eval_every, args.pretrained or None, args.warmup_epochs)
+                               not args.cpu, args.eval_every, args.pretrained or None, args.warmup_epochs,
+                               distributed=gpus > 1)
         latest = args.out / "latest.pdparams"
         if args.resume and latest.exists():
             opts.append(f"Global.checkpoints={latest.with_suffix('').resolve()}")
             print(f"Resuming from {latest}")
-        cmd = [sys.executable, "tools/train.py", "-c", CONFIG, "-o", *opts]
+        cmd = train_command(opts, gpus, args.out / "launch_log")
         (args.out / "train_command.txt").write_text(" ".join(cmd) + "\n", encoding="utf-8")
         return 0 if args.dry_run else run(cmd, repo, log)
 
+    if args.checkpoint and not (Path(f"{args.checkpoint}.pdparams").exists() or args.dry_run):
+        print(f"{args.checkpoint}.pdparams not found", file=sys.stderr)
+        return 2
     targets = [(None, args.checkpoint)] if args.checkpoint else epoch_checkpoints(args.out)
     if not targets:
         print(f"No iter_epoch_N checkpoints in {args.out}", file=sys.stderr)
         return 2
     status = 0
     for epoch, ckpt in targets:
-        name = f"epoch_{epoch}" if epoch is not None else Path(ckpt).name
+        name = f"epoch_{epoch}" if epoch is not None else (args.name or Path(ckpt).name)
         cmd = [sys.executable, "tools/export_model.py", "-c", CONFIG, "-o",
                *export_overrides(ckpt, args.out / "inference" / name)]
         if args.dry_run:

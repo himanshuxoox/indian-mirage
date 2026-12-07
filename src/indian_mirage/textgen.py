@@ -34,6 +34,37 @@ def devanagari_share(text: str) -> float:
     return sum(0x0900 <= ord(ch) <= 0x097F for ch in letters) / len(letters) if letters else 0.0
 
 
+def latin_share(text: str) -> float:
+    letters = [ch for ch in text if not ch.isspace()]
+    return sum(ch.isascii() and ch.isalpha() for ch in letters) / len(letters) if letters else 0.0
+
+
+# Boards often spell English loanwords with ै / ौ where dictionaries use े / ो (सैक्टर, डैस्क,
+# स्टैण्ड, कॉस्मैटिक, नौएडा). Round 1 of Track A learned Wikipedia's spellings and started
+# "correcting" what was painted (ै->े 15 times on the test photos, 4 before fine-tuning), so a
+# share of training lines gets one of these signs swapped: the label is what the picture shows.
+MATRA_SWAPS = {"\u0947": "\u0948", "\u0948": "\u0947", "\u094b": "\u094c", "\u094c": "\u094b"}  # े ै ो ौ
+
+
+def swap_matra(text: str, rng: random.Random) -> str:
+    """``text`` with one random े/ै/ो/ौ swapped for its pair (unchanged if it has none)."""
+    spots = [i for i, ch in enumerate(text) if ch in MATRA_SWAPS]
+    if not spots:
+        return text
+    i = rng.choice(spots)
+    return text[:i] + MATRA_SWAPS[text[i]] + text[i + 1:]
+
+
+def english_case(text: str, rng: random.Random) -> str:
+    """Signboard casing for English text: mostly CAPITALS, some Title Case, some as written."""
+    r = rng.random()
+    if r < 0.5:
+        return text.upper()
+    if r < 0.7:
+        return " ".join(w[:1].upper() + w[1:] for w in text.split(" "))
+    return text
+
+
 # ---------- Wikipedia chunks ----------
 def wiki_chunks(text: str, rng: random.Random, min_chars: int = 2, max_chars: int = 40,
                 single_word_rate: float = 0.15) -> Iterator[str]:
@@ -79,8 +110,12 @@ def word_span(text: str, rng: random.Random, weights: Optional[dict] = None) -> 
 
 def collect_wiki_lines(texts: Iterable[str], n: int, rng: random.Random, allowed: set,
                        min_chars: int = 2, max_chars: int = 40, max_per_text: int = 6,
-                       min_devanagari: float = 0.6) -> list[str]:
-    """Up to ``n`` unique chunks, at most ``max_per_text`` from one article, all in ``allowed``."""
+                       min_devanagari: float = 0.6, min_latin: float = 0.0) -> list[str]:
+    """Up to ``n`` unique chunks, at most ``max_per_text`` from one article, all in ``allowed``.
+
+    ``min_devanagari`` / ``min_latin``: least share of Devanagari / Latin letters per chunk
+    (0.6 / 0 for Hindi and Marathi articles, 0 / 0.6 for English ones).
+    """
     seen, lines = set(), []
     for text in texts:
         taken = 0
@@ -89,7 +124,7 @@ def collect_wiki_lines(texts: Iterable[str], n: int, rng: random.Random, allowed
                 break
             if chunk in seen or any(ch not in allowed for ch in chunk):
                 continue
-            if devanagari_share(chunk) < min_devanagari:
+            if devanagari_share(chunk) < min_devanagari or latin_share(chunk) < min_latin:
                 continue
             seen.add(chunk)
             lines.append(chunk)
@@ -219,7 +254,9 @@ def landline(rng: random.Random) -> str:
 
 def price(rng: random.Random) -> str:
     n = rng.choice([rng.randint(5, 99), rng.randint(10, 999), rng.randint(100, 9999), rng.randrange(50, 5000, 50)])
-    return rng.choice([f"₹{n}/-", f"{n}/-", f"₹ {n}", f"{n} रु.", f"रु. {n}", f"{n} रुपये", f"Rs. {n}", f"₹{n}"])
+    # ₹ in 2 of 10 forms (3 of 8 before): no test photo has it and round 1 started to read ₹ into prices
+    return rng.choice([f"₹{n}/-", f"{n}/-", f"₹ {n}", f"{n} रु.", f"रु. {n}", f"{n} रुपये", f"Rs. {n}",
+                       f"रु {n}/-", f"{n}/- रु.", f"Rs {n}/-"])
 
 
 def hour_pair(rng: random.Random) -> tuple[int, int]:
@@ -234,7 +271,7 @@ class SignTextGenerator:
     """
 
     def __init__(self, rng: random.Random, lang_weights: Optional[dict] = None,
-                 deva_digit_rate: float = 0.2, deva_digit_rate_mr: float = 0.5):
+                 deva_digit_rate: float = 0.08, deva_digit_rate_mr: float = 0.3):
         self.rng = rng
         self.lang_weights = lang_weights or {"hi": 0.62, "mr": 0.23, "en": 0.15}
         self.deva_digit_rate = deva_digit_rate
