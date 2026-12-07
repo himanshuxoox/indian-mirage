@@ -388,3 +388,47 @@ def test_track_a_export_named_checkpoint(tmp_path, capsys):
                  "--name", "start", "--dry-run"]) == 0
     printed = capsys.readouterr().out
     assert f"Global.save_inference_dir={(tmp_path / 'out' / 'inference' / 'start').resolve()}" in printed
+
+
+# ---------- BSTD cropped-word eval ----------
+def test_eval_words_on_a_small_bstd_tree(tmp_path):
+    import csv
+    import cv2
+    from eval_words import main, recognize_all
+    from indian_mirage.recognizers import FunctionRecognizer
+    rec = tmp_path / "unzipped" / "Recognition"
+    data, images = {}, {}
+    words = {"A_img_1_0.jpg": ("hindi", "दिल्ली", 60), "A_img_1_1.jpg": ("hindi", "सड़क", 40),
+             "B_img_2_0.jpg": ("hindi", "मार्ग‍", 90), "B_img_2_1.jpg": ("english", "ROAD", 50),
+             "C_img_3_0.jpg": ("hindi", "§", 20)}  # § is outside our charset
+    for name, (lang, text, width) in words.items():
+        (rec / "test" / lang).mkdir(parents=True, exist_ok=True)
+        img = np.full((20, width, 3), 255, np.uint8)
+        cv2.imwrite(str(rec / "test" / lang / name), img)
+        data[name] = {"path": f"Recognition/test/{lang}/{name}", "language": lang, "text": text}
+        images[width] = text
+    (rec / "test" / "hindi" / "C_img_3_0.jpg").write_bytes(b"not an image")
+    (rec / "test_recognition_data.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+    # fake reader: knows each word by its image width, gets सड़क wrong by one character
+    def read(crops):
+        out = [images[c.shape[1]] for c in crops]
+        return ["सडक" if t == "सड़क" else t for t in out]
+
+    out = tmp_path / "out"
+    assert main(["--data", str(tmp_path / "unzipped"), "--out-dir", str(out)], FunctionRecognizer(read, "fake")) == 0
+    summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+    rows = list(csv.DictReader(open(out / "results.csv", encoding="utf-8")))
+    assert summary["words"] == 4 and summary["unreadable_images"] == 1  # English word left out
+    assert [r["file"] for r in rows] == ["A_img_1_0.jpg", "A_img_1_1.jpg", "B_img_2_0.jpg", "C_img_3_0.jpg"]
+    assert rows[2]["reference"] == "मार्ग" and rows[2]["correct"] == "1"  # zero-width joiner dropped
+    assert rows[3]["hypothesis"] == "" and rows[3]["in_charset"] == "0"
+    assert summary["word_accuracy"] == 0.5 and summary["cer"] == round((1 + 1) / (6 + 4 + 5 + 1), 4)
+    assert summary["in_charset"]["words"] == 3 and summary["in_charset"]["cer"] == round(1 / 15, 4)
+    assert summary["chars_outside_charset"] == {"§": 1}
+
+    # chunks follow one global width/height order, so batches match a single call
+    seen = []
+    recognize_all([np.zeros((10, w, 3), np.uint8) for w in (50, 10, 30, 20, 40)],
+                  lambda crops: seen.append([c.shape[1] for c in crops]) or [""] * len(crops), chunk=2, progress=False)
+    assert seen == [[10, 20], [30, 40], [50]]

@@ -58,6 +58,7 @@ scripts/
   build_test_set.py     build the real-photo test set (rotate, crop, strip EXIF, write labels)
   cache_detections.py   Phase 1: run the detector once on the test photos, save boxes + crops
   eval_fixed_det.py     Phase 1: score a recognizer on the cached crops (matched CER)
+  eval_words.py         Phase 1: score a recognizer on cropped words (BSTD Hindi test words)
   download_fonts.py     fetch the data v2 fonts (data/fonts_v2.csv) into fonts/v2/
   make_data_v2.py       render synthetic data v2 (PaddleOCR label format + per-sample log)
   track_a_paddle.py     Track A: fine-tune PaddleOCR's Devanagari recognizer, export every epoch
@@ -65,6 +66,7 @@ notebooks/
   phase0_baseline_kaggle.ipynb   the whole of Phase 0 on Kaggle
   phase1_kaggle.ipynb            Phase 1 week 2: detector cache, eval checks, data v2 sample
   phase1_track_a_kaggle.ipynb    Track A on a Kaggle GPU: data v2, fine-tune, score every epoch
+  phase1_bstd_kaggle.ipynb       BSTD Hindi test words: official model vs Track A (CPU)
 data/fonts_v2.csv       the 128 font files (68 families) used by data v2
 data/test_photos/       real test photos + labels (not committed), labelling rules
 tests/                  pytest suite
@@ -74,7 +76,7 @@ tests/                  pytest suite
 
 ```bash
 pip install -r requirements.txt
-python -m pytest -q                       # 53 tests, no GPU needed
+python -m pytest -q                       # 54 tests, no GPU needed
 
 # 1. Our own synthetic Hindi lines (needs Pillow with Raqm; fonts download into fonts/)
 python scripts/make_synthetic_lines.py --source wikipedia --n 300 --out data/synth_hindi_lines
@@ -120,6 +122,14 @@ python scripts/track_a_paddle.py train --repo PaddleOCR --data data/synth_v2_see
     --epochs 4 --batch 80 --gpus 2 --pretrained outputs/track_a/iter_epoch_3
 ```
 
+BSTD Hindi test words ([recognition.zip](https://github.com/Bhashini-IITJ/BharatSceneTextDataset), unzipped;
+every word is read on its own):
+
+```bash
+python scripts/eval_words.py --data Recognition --split test --language hindi --out-dir outputs/bstd/official
+python scripts/eval_words.py --data Recognition --rec-model-dir outputs/track_a/inference/epoch_4 --out-dir outputs/bstd/track_a
+```
+
 `--exclude-labels` drops every generated line that equals a test label line or contains one of 12+ characters,
 so the test photos stay unseen. All 233 characters of our charset are in PaddleOCR's Devanagari dictionary,
 so data v2 labels also work for fine-tuning PaddleOCR (Track A).
@@ -144,6 +154,7 @@ The baseline runs with oneDNN off: PaddlePaddle 3.3 has a CPU bug where every pr
 | [IndicPixel / BhartiOCR](https://huggingface.co/datasets/Faizaniqbal/BhartiOCR) | 13.25M synthetic samples, 23 Indic languages | Gated; GitHub says Apache 2.0, the HF card says "other": read the terms before training |
 | [IndicOCR](https://huggingface.co/bodhan-ai/indic-ocr) | Benchmark | Indic Open Model License v1.0 |
 | [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) | Phase 0 baseline, pretrained detector | Apache 2.0 |
+| [BSTD](https://github.com/Bhashini-IITJ/BharatSceneTextDataset) (Bharat Scene Text Dataset, IIT Jodhpur) | 4,846 cropped Hindi **test** words, Phase 1 benchmark; not used for training | Images CC BY-SA 4.0 (Wikimedia Commons), repo Apache 2.0 |
 | DataCluster Labs sample photos (Hindi Text, Indian Signboard) | Private real-photo **test** set only: not redistributed, not used for training | Sample licence (some samples CC BY-NC-ND 4.0) |
 
 IndicPixel has no English, so Latin-script training lines will come from synthetic generation in Phase 1.
