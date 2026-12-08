@@ -72,11 +72,34 @@ def write_crop_rows(crop_rows: list[dict], out_dir: Path) -> None:
         writer.writerows(crop_rows)
 
 
+def eval_recognizer(cache_dir: Path, labels_dir: Path, recognize: Optional[Callable], name: str,
+                    out_dir: Path, settings: Optional[dict] = None, progress_every: int = 0) -> tuple[dict, int]:
+    """Score one recognizer (None = cached PaddleOCR texts) on the cache and write its outputs.
+
+    Returns (summary, number of crops read the same as PaddleOCR's pipeline).
+    """
+    entries = load_cache(cache_dir)
+    labels = find_labels(labels_dir)
+    rows, score, crop_rows = score_cache(cache_dir, entries, labels, recognize, progress_every=progress_every)
+    index_file = Path(cache_dir) / "index.json"
+    cache_settings = json.loads(index_file.read_text(encoding="utf-8")) if index_file.exists() else {}
+    settings = {"mode": "fixed detector", "recognizer": name, **(settings or {}), "cache": str(cache_dir),
+                "cache_index": cache_settings}
+    summary = write_outputs(rows, score, out_dir, settings)
+    write_crop_rows(crop_rows, out_dir)
+    same = sum(r["same"] for r in crop_rows)
+    summary["crops"] = len(crop_rows)
+    summary["crops_same_as_paddle"] = round(same / len(crop_rows), 4) if crop_rows else None
+    (out_dir / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+    return summary, same
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--cache", type=Path, default=Path("outputs/det_cache"))
     ap.add_argument("--labels", type=Path, required=True, help="folder with the <photo>.txt labels")
-    ap.add_argument("--recognizer", choices=["cached", "paddle"], default="cached")
+    ap.add_argument("--recognizer", choices=["cached", "paddle", "crnn"], default="cached")
+    ap.add_argument("--crnn-model", type=Path, help="Track B checkpoint (--recognizer crnn)")
     ap.add_argument("--rec-model", default=PADDLE_REC_MODEL, help="PaddleOCR model name (--recognizer paddle)")
     ap.add_argument("--rec-model-dir", default=None, help="inference model folder of a fine-tuned PaddleOCR model")
     ap.add_argument("--device", default="cpu")
@@ -99,24 +122,21 @@ def main(argv: Optional[list[str]] = None) -> int:
         recognize = PaddleRecognizer(args.rec_model, args.rec_model_dir, args.device,
                                      args.enable_mkldnn, args.batch_size)
         name = recognize.name
+    elif args.recognizer == "crnn":
+        if not args.crnn_model:
+            ap.error("--recognizer crnn needs --crnn-model")
+        from indian_mirage.crnn import CRNNRecognizer
+        recognize = CRNNRecognizer(args.crnn_model, args.device, args.batch_size)
+        name = recognize.name
     out_dir = args.out_dir or Path("outputs/fixed_det") / (
-        args.recognizer if not args.rec_model_dir else Path(args.rec_model_dir).name)
+        Path(args.rec_model_dir).name if args.rec_model_dir
+        else Path(args.crnn_model).stem if args.recognizer == "crnn" else args.recognizer)
 
-    rows, score, crop_rows = score_cache(args.cache, entries, labels, recognize, progress_every=10)
-    index_file = args.cache / "index.json"
-    cache_settings = json.loads(index_file.read_text(encoding="utf-8")) if index_file.exists() else {}
-    settings = {"mode": "fixed detector", "recognizer": name, "batch_size": args.batch_size,
-                "device": args.device, "cache": str(args.cache), "cache_index": cache_settings}
-    summary = write_outputs(rows, score, out_dir, settings)
-    write_crop_rows(crop_rows, out_dir)
-
-    same = sum(r["same"] for r in crop_rows)
-    summary["crops"] = len(crop_rows)
-    summary["crops_same_as_paddle"] = round(same / len(crop_rows), 4) if crop_rows else None
-    (out_dir / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+    summary, same = eval_recognizer(args.cache, args.labels, recognize, name, out_dir,
+                                    {"batch_size": args.batch_size, "device": args.device}, progress_every=10)
 
     print(json.dumps({k: v for k, v in summary.items() if k not in ("settings",)}, ensure_ascii=False, indent=2))
-    print(f"Crops read the same as PaddleOCR's pipeline: {same}/{len(crop_rows)}")
+    print(f"Crops read the same as PaddleOCR's pipeline: {same}/{summary['crops']}")
     print(f"Saved results.csv, crops.csv and summary.json in {out_dir}")
     return 0 if summary["failed_images"] == 0 else 2
 

@@ -4,7 +4,9 @@ pillow
 huggingface_hub
 pytest
 fonttools      # glyph coverage of the data v2 fonts
-datasets       # Hindi/Marathi Wikipedia streaming for synthetic text
+datasets       # Hindi/Marathi/English Wikipedia streaming for synthetic text
+
+# Track B (our own CRNN) only: install separately, `pip install torch`
 
 # Phase 0 baseline (CPU is fine for ~300 images)
 # PaddleOCR 3.x needs an inference engine installed first.

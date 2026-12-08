@@ -8,6 +8,7 @@ Wikimedia Commons photos (CC BY-SA 4.0). This is the second Phase 1 benchmark: u
     python scripts/eval_words.py --data /path/to/Recognition --split test --language hindi \
         --recognizer paddle --out-dir outputs/bstd/official
     python scripts/eval_words.py ... --rec-model-dir outputs/track_a/inference/epoch_4 --out-dir outputs/bstd/track_a
+    python scripts/eval_words.py ... --recognizer crnn --crnn-model outputs/track_b/model_epoch_20.pt --out-dir outputs/bstd/track_b
 
 --data is the unzipped Recognition folder (with test_recognition_data.json and test/hindi/).
 Crops are fed as they are (no rotation) and read one at a time by default (--batch-size 1):
@@ -134,7 +135,8 @@ def main(argv: Optional[list[str]] = None, recognizer: Optional[Callable] = None
     ap.add_argument("--data", type=Path, required=True, help="unzipped BSTD Recognition folder (or a folder above it)")
     ap.add_argument("--split", default="test")
     ap.add_argument("--language", default="hindi")
-    ap.add_argument("--recognizer", choices=["paddle"], default="paddle")
+    ap.add_argument("--recognizer", choices=["paddle", "crnn"], default="paddle")
+    ap.add_argument("--crnn-model", type=Path, help="Track B checkpoint (--recognizer crnn)")
     ap.add_argument("--rec-model", default=PADDLE_REC_MODEL)
     ap.add_argument("--rec-model-dir", help="exported inference model folder (Track A); default: the official model")
     ap.add_argument("--device", default="cpu")
@@ -152,7 +154,12 @@ def main(argv: Optional[list[str]] = None, recognizer: Optional[Callable] = None
     missing = sum(not p.exists() for p, _ in words)
     print(f"{len(words)} {args.language} {args.split} words in {root} ({missing} image files missing)")
 
-    if recognizer is None:
+    if recognizer is None and args.recognizer == "crnn":
+        if not args.crnn_model:
+            ap.error("--recognizer crnn needs --crnn-model")
+        from indian_mirage.crnn import CRNNRecognizer
+        recognizer = CRNNRecognizer(args.crnn_model, args.device, args.batch_size)
+    elif recognizer is None:
         recognizer = PaddleRecognizer(args.rec_model, args.rec_model_dir, args.device, args.enable_mkldnn,
                                       args.batch_size)
     name = getattr(recognizer, "name", "custom")

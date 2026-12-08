@@ -31,7 +31,7 @@ v1.0 targets (Hindi + English, Devanagari + Latin):
 - [x] Track A: fine-tune PaddleOCR's Devanagari recognizer on data v2 (7.8 MB model). **Matched CER 19.17% → 14.68%, under the 15% gate** (round 2, 2026-12-07). Both rounds started from the official weights on Kaggle:
   - Round 1: 150k crops, 3 epochs, one T4: 16.42% / 15.59% / 15.30%
   - Round 2: 152k new crops with data changes from round 1's errors (English Wikipedia lines, board-style े/ै and ो/ौ spellings, fewer Devanagari digits and ₹), 4 epochs, two T4s: 16.15% / 15.09% / 14.92% / **14.68%** (the last epoch is the best, so no epoch was picked by its test score)
-- [ ] Track B: our own CRNN + CTC on data v2
+- [ ] Track B: our own CRNN + CTC on data v2 (4.7M parameters, PyTorch; code and Kaggle GPU notebook ready 2026-12-08, checked on CPU)
 - [x] BSTD Hindi test words (4,846 cropped words, not used for any Track A choice), each word read on its own on Kaggle CPU: PaddleOCR **CER 39.55%**, word accuracy 35.72%; Track A **CER 26.16%**, word accuracy 49.05% (2,062 words better, 373 worse; 95% interval of the CER gain, resampling whole photos: 11.6-15.2 points). Much of the gain: PaddleOCR answered 865 of the Hindi words with Latin letters, Track A 67
 
 Full roadmap: [docs/ROADMAP.md](docs/ROADMAP.md)
@@ -50,6 +50,7 @@ src/indian_mirage/
   fonts.py     data v2 fonts and their glyph coverage
   textgen.py   Wikipedia chunks + signboard-style lines (Hindi, Marathi, English)
   render.py    draw a text-line crop and add phone-photo effects
+  crnn.py      Track B: our CRNN (CNN + BiLSTM + CTC), checkpoints, recognizer for crops
 scripts/
   make_synthetic_lines.py  render Hindi text lines (Wikipedia or your text file) as image + .txt pairs
   peek_indicpixel.py    download one IndicPixel shard, save image + .txt pairs, report
@@ -62,11 +63,13 @@ scripts/
   download_fonts.py     fetch the data v2 fonts (data/fonts_v2.csv) into fonts/v2/
   make_data_v2.py       render synthetic data v2 (PaddleOCR label format + per-sample log)
   track_a_paddle.py     Track A: fine-tune PaddleOCR's Devanagari recognizer, export every epoch
+  train_crnn.py         Track B: train our CRNN on data v2, score every epoch on the cached crops
 notebooks/
   phase0_baseline_kaggle.ipynb   the whole of Phase 0 on Kaggle
   phase1_kaggle.ipynb            Phase 1 week 2: detector cache, eval checks, data v2 sample
   phase1_track_a_kaggle.ipynb    Track A on a Kaggle GPU: data v2, fine-tune, score every epoch
   phase1_bstd_kaggle.ipynb       BSTD Hindi test words: official model vs Track A (CPU)
+  phase1_track_b_kaggle.ipynb    Track B on a Kaggle GPU (PyTorch, no Paddle): data v2, train, score
 data/fonts_v2.csv       the 128 font files (68 families) used by data v2
 data/test_photos/       real test photos + labels (not committed), labelling rules
 tests/                  pytest suite
@@ -76,7 +79,7 @@ tests/                  pytest suite
 
 ```bash
 pip install -r requirements.txt
-python -m pytest -q                       # 54 tests, no GPU needed
+python -m pytest -q                       # 56 tests, no GPU needed (the 2 Track B tests skip without torch)
 
 # 1. Our own synthetic Hindi lines (needs Pillow with Raqm; fonts download into fonts/)
 python scripts/make_synthetic_lines.py --source wikipedia --n 300 --out data/synth_hindi_lines
@@ -120,6 +123,16 @@ Continue from an earlier checkpoint on two GPUs (`--batch` is per GPU; this runs
 ```bash
 python scripts/track_a_paddle.py train --repo PaddleOCR --data data/synth_v2_seed1 --out outputs/track_a_r2 \
     --epochs 4 --batch 80 --gpus 2 --pretrained outputs/track_a/iter_epoch_3
+```
+
+Track B (PyTorch; `pip install torch`):
+
+```bash
+python scripts/make_data_v2.py --n 402000 --val 2000 --max-chars 32 --out /tmp/synth_tb --exclude-labels data/test_photos
+python scripts/train_crnn.py --data /tmp/synth_tb --out outputs/track_b --epochs 20 \
+    --det-cache outputs/det_cache --labels data/test_photos
+python scripts/eval_fixed_det.py --cache outputs/det_cache --labels data/test_photos --recognizer crnn \
+    --crnn-model outputs/track_b/model_epoch_20.pt
 ```
 
 BSTD Hindi test words ([recognition.zip](https://github.com/Bhashini-IITJ/BharatSceneTextDataset), unzipped;

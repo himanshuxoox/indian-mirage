@@ -432,3 +432,105 @@ def test_eval_words_on_a_small_bstd_tree(tmp_path):
     recognize_all([np.zeros((10, w, 3), np.uint8) for w in (50, 10, 30, 20, 40)],
                   lambda crops: seen.append([c.shape[1] for c in crops]) or [""] * len(crops), chunk=2, progress=False)
     assert seen == [[10, 20], [30, 40], [50]]
+
+
+# ---------- Track B: our own CRNN ----------
+def _tiny_line_data(folder, n_train=24, n_val=8):
+    """A make_data_v2-like folder with printed ASCII lines (labels.txt, labels_val.txt, images/)."""
+    import cv2
+    rng = np.random.default_rng(0)
+    (folder / "images").mkdir(parents=True)
+    words = ["SALE", "ROAD", "SHOP 12", "TEA", "DR. RAM", "OPEN", "BANK", "GATE 4"]
+    for name, n, start in (("labels.txt", n_train, 0), ("labels_val.txt", n_val, n_train)):
+        lines = []
+        for i in range(start, start + n):
+            text = words[i % len(words)]
+            img = np.full((40, 24 * len(text) + 16, 3), 255, np.uint8)
+            cv2.putText(img, text, (8, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.9, tuple(int(v) for v in rng.integers(0, 90, 3)), 2)
+            rel = f"images/{i:07d}.jpg"
+            cv2.imwrite(str(folder / rel), img)
+            lines.append(f"{rel}\t{text}")
+        (folder / name).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def test_crnn_model_codec_and_widths():
+    torch = pytest.importorskip("torch")
+    from indian_mirage.charset import build_charset
+    from indian_mirage.crnn import (CTCCodec, batch_tensor, build_crnn, count_parameters, ctc_steps_needed,
+                                    model_width, resize_crop, steps_for_width)
+    charset = build_charset()
+    codec = CTCCodec(charset)
+    ids = codec.encode("सड़क")
+    assert codec.decode([0] + [ids[0]] * 3 + [0] + ids) == "स" + "सड़क"  # repeats merge, a blank splits them
+    assert not codec.can_encode("§") and not codec.can_encode("")
+    assert ctc_steps_needed(codec.encode("BOOK")) == 5 and steps_for_width(51) == 12
+    model = build_crnn(len(charset)).eval()
+    assert 4.5e6 < count_parameters(model) < 5e6
+    crops = [np.zeros((30, 100, 3), np.uint8), np.zeros((96, 96, 3), np.uint8)]
+    images = [resize_crop(c) for c in crops]
+    assert [im.shape for im in images] == [(48, 160, 3), (48, 48, 3)] and model_width(100, 30) == 160
+    x, widths = batch_tensor(images)
+    with torch.no_grad():
+        logits = model(x, widths)
+    assert logits.shape == (2, 40, len(charset))
+
+
+def test_train_crnn_end_to_end_and_crnn_evals(tmp_path):
+    pytest.importorskip("torch")
+    from indian_mirage.fixed_det import cache_photo
+    from indian_mirage.crnn import CRNNRecognizer
+    from train_crnn import BucketBatchSampler, main as train_main
+    import eval_fixed_det
+    import eval_words
+
+    data = tmp_path / "data"
+    _tiny_line_data(data)
+    photos = tmp_path / "photos"
+    photos.mkdir()
+    (photos / "shop_001.txt").write_text("पहली\nदूसरी लाइन\n", encoding="utf-8")
+    cache = tmp_path / "cache"
+    cache_photo(cache, "shop_001.jpg", _test_image(), _fake_ocr_out())
+
+    out = tmp_path / "track_b"
+    args = ["--data", str(data), "--out", str(out), "--epochs", "2", "--batch", "4", "--workers", "0",
+            "--channels", "8,8,16,16,16", "--hidden", "16", "--det-cache", str(cache), "--labels", str(photos),
+            "--log-every", "2"]
+    assert train_main(args + ["--max-steps", "9"]) == 0  # 6 steps per epoch: stops inside epoch 2
+    history = json.loads((out / "history.json").read_text(encoding="utf-8"))
+    assert [(h["epoch"], h["step"]) for h in history] == [(1, 6), (2, 9)]
+    assert {"train_loss", "val_acc", "val_cer", "matched_cer", "bag_f1"} <= set(history[0])
+    assert (out / "model_epoch_1.pt").exists() and (out / "latest.pt").exists()
+    assert (out / "real" / "epoch_1" / "summary.json").exists()
+
+    rec = CRNNRecognizer(out / "model_epoch_2.pt", batch_size=2)
+    texts = rec([np.zeros((30, 100, 3), np.uint8), np.zeros((20, 50, 3), np.uint8), np.zeros((0, 0, 3), np.uint8)])
+    assert len(texts) == 3 and all(isinstance(t, str) for t in texts) and texts[2] == ""
+
+    # both evals take a Track B checkpoint
+    assert eval_fixed_det.main(["--cache", str(cache), "--labels", str(photos), "--recognizer", "crnn",
+                                "--crnn-model", str(out / "model_epoch_2.pt"), "--out-dir", str(tmp_path / "fd")]) == 0
+    assert "crnn:model_epoch_2.pt" in (tmp_path / "fd" / "summary.json").read_text(encoding="utf-8")
+    bstd = tmp_path / "Recognition"
+    (bstd / "test" / "hindi").mkdir(parents=True)
+    import cv2
+    cv2.imwrite(str(bstd / "test" / "hindi" / "A_1_0.jpg"), np.full((30, 90, 3), 200, np.uint8))
+    (bstd / "test_recognition_data.json").write_text(json.dumps(
+        {"A_1_0.jpg": {"path": "Recognition/test/hindi/A_1_0.jpg", "language": "hindi", "text": "राम"}},
+        ensure_ascii=False), encoding="utf-8")
+    assert eval_words.main(["--data", str(bstd), "--recognizer", "crnn", "--crnn-model",
+                            str(out / "model_epoch_2.pt"), "--out-dir", str(tmp_path / "bw")]) == 0
+
+    # resume with more epochs: continues at epoch 3 from latest.pt, learning rate on the new schedule
+    assert train_main(args[:5] + ["3"] + args[6:] + ["--resume"]) == 0
+    history = json.loads((out / "history.json").read_text(encoding="utf-8"))
+    assert [(h["epoch"], h["step"]) for h in history] == [(1, 6), (2, 9), (3, 15)]
+
+    # width buckets: every batch is sorted by width inside its chunk, same batches for the same epoch
+    widths = [5, 1, 4, 2, 3, 9, 8, 7, 6, 0]
+    s = BucketBatchSampler(widths, 2, seed=1, chunk_batches=5)
+    s.set_epoch(3)
+    a = s.batches()
+    s.set_epoch(3)
+    assert a == s.batches() and len(s) == 5
+    assert all(widths[b[0]] <= widths[b[1]] for b in a)
+    assert sorted(i for b in a for i in b) == list(range(10))
