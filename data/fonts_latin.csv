@@ -1,0 +1,44 @@
+family,dir,category,file,weight,variable,latin,url
+Roboto,roboto,sans_serif,"Roboto[wdth,wght].ttf",400,1,1,https://raw.githubusercontent.com/google/fonts/main/ofl/roboto/Roboto%5Bwdth%2Cwght%5D.ttf
+Open Sans,opensans,sans_serif,"OpenSans[wdth,wght].ttf",400,1,1,https://raw.githubusercontent.com/google/fonts/main/ofl/opensans/OpenSans%5Bwdth%2Cwght%5D.ttf
+Montserrat,montserrat,sans_serif,Montserrat[wght].ttf,400,1,1,https://raw.githubusercontent.com/google/fonts/main/ofl/montserrat/Montserrat%5Bwght%5D.ttf
+Oswald,oswald,sans_serif,Oswald[wght].ttf,400,1,1,https://raw.githubusercontent.com/google/fonts/main/ofl/oswald/Oswald%5Bwght%5D.ttf
+Bebas Neue,bebasneue,display,BebasNeue-Regular.ttf,400,0,1,https://raw.githubusercontent.com/google/fonts/main/ofl/bebasneue/BebasNeue-Regular.ttf
+Anton,anton,display,Anton-Regular.ttf,400,0,1,https://raw.githubusercontent.com/google/fonts/main/ofl/anton/Anton-Regular.ttf
+Archivo Black,archivoblack,sans_serif,ArchivoBlack-Regular.ttf,400,0,1,https://raw.githubusercontent.com/google/fonts/main/ofl/archivoblack/ArchivoBlack-Regular.ttf
+Lato,lato,sans_serif,Lato-Regular.ttf,400,0,1,https://raw.githubusercontent.com/google/fonts/main/ofl/lato/Lato-Regular.ttf
+Lato,lato,sans_serif,Lato-Bold.ttf,700,0,1,https://raw.githubusercontent.com/google/fonts/main/ofl/lato/Lato-Bold.ttf
+Merriweather,merriweather,serif,"Merriweather[opsz,wdth,wght].ttf",400,1,1,https://raw.githubusercontent.com/google/fonts/main/ofl/merriweather/Merriweather%5Bopsz%2Cwdth%2Cwght%5D.ttf
+Playfair Display,playfairdisplay,serif,PlayfairDisplay[wght].ttf,400,1,1,https://raw.githubusercontent.com/google/fonts/main/ofl/playfairdisplay/PlayfairDisplay%5Bwght%5D.ttf
+PT Sans,ptsans,sans_serif,PT_Sans-Web-Regular.ttf,400,0,1,https://raw.githubusercontent.com/google/fonts/main/ofl/ptsans/PT_Sans-Web-Regular.ttf
+PT Sans,ptsans,sans_serif,PT_Sans-Web-Bold.ttf,700,0,1,https://raw.githubusercontent.com/google/fonts/main/ofl/ptsans/PT_Sans-Web-Bold.ttf
+PT Serif,ptserif,serif,PT_Serif-Web-Regular.ttf,400,0,1,https://raw.githubusercontent.com/google/fonts/main/ofl/ptserif/PT_Serif-Web-Regular.ttf
+PT Serif,ptserif,serif,PT_Serif-Web-Bold.ttf,700,0,1,https://raw.githubusercontent.com/google/fonts/main/ofl/ptserif/PT_Serif-Web-Bold.ttf
+Raleway,raleway,sans_serif,Raleway[wght].ttf,400,1,1,https://raw.githubusercontent.com/google/fonts/main/ofl/raleway/Raleway%5Bwght%5D.ttf
+Source Sans 3,sourcesans3,sans_serif,SourceSans3[wght].ttf,400,1,1,https://raw.githubusercontent.com/google/fonts/main/ofl/sourcesans3/SourceSans3%5Bwght%5D.ttf
+Nunito,nunito,sans_serif,Nunito[wght].ttf,400,1,1,https://raw.githubusercontent.com/google/fonts/main/ofl/nunito/Nunito%5Bwght%5D.ttf
+Fira Sans,firasans,sans_serif,FiraSans-Regular.ttf,400,0,1,https://raw.githubusercontent.com/google/fonts/main/ofl/firasans/FiraSans-Regular.ttf
+Fira Sans,firasans,sans_serif,FiraSans-Bold.ttf,700,0,1,https://raw.githubusercontent.com/google/fonts/main/ofl/firasans/FiraSans-Bold.ttf
+Work Sans,worksans,sans_serif,WorkSans[wght].ttf,400,1,1,https://raw.githubusercontent.com/google/fonts/main/ofl/worksans/WorkSans%5Bwght%5D.ttf
+Rubik,rubik,sans_serif,Rubik[wght].ttf,400,1,1,https://raw.githubusercontent.com/google/fonts/main/ofl/rubik/Rubik%5Bwght%5D.ttf
+Inter,inter,sans_serif,"Inter[opsz,wght].ttf",400,1,1,https://raw.githubusercontent.com/google/fonts/main/ofl/inter/Inter%5Bopsz%2Cwght%5D.ttf
+Barlow Condensed,barlowcondensed,sans_serif,BarlowCondensed-Regular.ttf,400,0,1,https://raw.githubusercontent.com/google/fonts/main/ofl/barlowcondensed/BarlowCondensed-Regular.ttf
+Barlow Condensed,barlowcondensed,sans_serif,BarlowCondensed-Bold.ttf,700,0,1,https://raw.githubusercontent.com/google/fonts/main/ofl/barlowcondensed/BarlowCondensed-Bold.ttf
+Fjalla One,fjallaone,sans_serif,FjallaOne-Regular.ttf,400,0,1,https://raw.githubusercontent.com/google/fonts/main/ofl/fjallaone/FjallaOne-Regular.ttf
+Alfa Slab One,alfaslabone,display,AlfaSlabOne-Regular.ttf,400,0,1,https://raw.githubusercontent.com/google/fonts/main/ofl/alfaslabone/AlfaSlabOne-Regular.ttf
+Abril Fatface,abrilfatface,display,AbrilFatface-Regular.ttf,400,0,1,https://raw.githubusercontent.com/google/fonts/main/ofl/abrilfatface/AbrilFatface-Regular.ttf
+Lobster,lobster,display,Lobster-Regular.ttf,400,0,1,https://raw.githubusercontent.com/google/fonts/main/ofl/lobster/Lobster-Regular.ttf
+Pacifico,pacifico,handwriting,Pacifico-Regular.ttf,400,0,1,https://raw.githubusercontent.com/google/fonts/main/ofl/pacifico/Pacifico-Regular.ttf
+Dancing Script,dancingscript,handwriting,DancingScript[wght].ttf,400,1,1,https://raw.githubusercontent.com/google/fonts/main/ofl/dancingscript/DancingScript%5Bwght%5D.ttf
+Righteous,righteous,display,Righteous-Regular.ttf,400,0,1,https://raw.githubusercontent.com/google/fonts/main/ofl/righteous/Righteous-Regular.ttf
+Bungee,bungee,display,Bungee-Regular.ttf,400,0,1,https://raw.githubusercontent.com/google/fonts/main/ofl/bungee/Bungee-Regular.ttf
+Libre Baskerville,librebaskerville,serif,LibreBaskerville[wght].ttf,400,1,1,https://raw.githubusercontent.com/google/fonts/main/ofl/librebaskerville/LibreBaskerville%5Bwght%5D.ttf
+Noto Serif,notoserif,serif,"NotoSerif[wdth,wght].ttf",400,1,1,https://raw.githubusercontent.com/google/fonts/main/ofl/notoserif/NotoSerif%5Bwdth%2Cwght%5D.ttf
+Exo 2,exo2,sans_serif,Exo2[wght].ttf,400,1,1,https://raw.githubusercontent.com/google/fonts/main/ofl/exo2/Exo2%5Bwght%5D.ttf
+Roboto Condensed,robotocondensed,sans_serif,RobotoCondensed[wght].ttf,400,1,1,https://raw.githubusercontent.com/google/fonts/main/ofl/robotocondensed/RobotoCondensed%5Bwght%5D.ttf
+Josefin Sans,josefinsans,sans_serif,JosefinSans[wght].ttf,400,1,1,https://raw.githubusercontent.com/google/fonts/main/ofl/josefinsans/JosefinSans%5Bwght%5D.ttf
+Titillium Web,titilliumweb,sans_serif,TitilliumWeb-Regular.ttf,400,0,1,https://raw.githubusercontent.com/google/fonts/main/ofl/titilliumweb/TitilliumWeb-Regular.ttf
+Titillium Web,titilliumweb,sans_serif,TitilliumWeb-Bold.ttf,700,0,1,https://raw.githubusercontent.com/google/fonts/main/ofl/titilliumweb/TitilliumWeb-Bold.ttf
+Archivo Narrow,archivonarrow,sans_serif,ArchivoNarrow[wght].ttf,400,1,1,https://raw.githubusercontent.com/google/fonts/main/ofl/archivonarrow/ArchivoNarrow%5Bwght%5D.ttf
+Caveat,caveat,handwriting,Caveat[wght].ttf,400,1,1,https://raw.githubusercontent.com/google/fonts/main/ofl/caveat/Caveat%5Bwght%5D.ttf
+Kaushan Script,kaushanscript,handwriting,KaushanScript-Regular.ttf,400,0,1,https://raw.githubusercontent.com/google/fonts/main/ofl/kaushanscript/KaushanScript-Regular.ttf

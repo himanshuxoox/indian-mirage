@@ -1,8 +1,10 @@
-"""Fonts for synthetic data v2: the OFL Devanagari families on Google Fonts.
+"""Fonts for synthetic data v2: OFL families on Google Fonts.
 
-data/fonts_v2.csv lists 128 files from 68 families (31 sans, 22 serif, 11 display,
+data/fonts_v2.csv lists 128 files from 68 Devanagari families (31 sans, 22 serif, 11 display,
 4 handwriting), all under the SIL Open Font License; 67 families also cover Latin.
-scripts/download_fonts.py fetches them into fonts/v2/<dir>/<file>.
+data/fonts_latin.csv adds 43 files from 37 Latin-only OFL families (21 sans, 5 serif,
+7 display, 4 handwriting) for English lines: signboards use many more Latin typefaces than
+the Latin parts of Devanagari fonts. scripts/download_fonts.py fetches both into fonts/v2/<dir>/<file>.
 
 Before a line is drawn we check that the font has a glyph for every character
 in it. A missing glyph renders as an empty box (tofu), and the label would then
@@ -17,6 +19,8 @@ from pathlib import Path
 from typing import Iterable, Optional
 
 MANIFEST = Path(__file__).resolve().parents[2] / "data" / "fonts_v2.csv"
+LATIN_MANIFEST = MANIFEST.with_name("fonts_latin.csv")
+MANIFESTS = (MANIFEST, LATIN_MANIFEST)
 CATEGORIES = ("sans_serif", "serif", "display", "handwriting")
 
 

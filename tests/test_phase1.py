@@ -534,3 +534,29 @@ def test_train_crnn_end_to_end_and_crnn_evals(tmp_path):
     assert a == s.batches() and len(s) == 5
     assert all(widths[b[0]] <= widths[b[1]] for b in a)
     assert sorted(i for b in a for i in b) == list(range(10))
+
+
+def test_ascii_digits_and_latin_font_list(tmp_path):
+    import csv as _csv
+    import random
+    from make_data_v2 import TextFilter, collect_texts
+    from indian_mirage.charset import build_charset
+    from indian_mirage.fonts import LATIN_MANIFEST, MANIFEST, read_manifest
+    from indian_mirage.textgen import to_ascii_digits, to_devanagari_digits
+    assert to_ascii_digits("सन् १९४७ में 12") == "सन् 1947 में 12"
+    assert to_ascii_digits(to_devanagari_digits("0123456789")) == "0123456789"
+
+    hi = tmp_path / "hi.txt"
+    hi.write_text("".join(f"सन् {to_devanagari_digits(str(1900 + i))} में मेला लगा।\n" for i in range(60)), encoding="utf-8")
+    keep = TextFilter(set(build_charset()[1:]), 1, 40, set(), [])
+    for rate, expect_ascii in ((1.0, True), (0.0, False)):
+        items, notes = collect_texts({"wiki_hi": 20}, random.Random(0), keep, 0, {"wiki_hi": hi}, ascii_digit_rate=rate)
+        text = "".join(t for t, _ in items)
+        assert any(c.isdigit() and c.isascii() for c in text) is expect_ascii
+        assert (notes["ascii_digits"] > 0) is expect_ascii
+
+    latin = read_manifest(LATIN_MANIFEST)
+    assert len(latin) == 43 and len({r["family"] for r in latin}) == 37
+    assert not {r["family"] for r in latin} & {r["family"] for r in read_manifest(MANIFEST)}
+    assert all(r["url"].startswith("https://raw.githubusercontent.com/google/fonts/main/ofl/") for r in latin)
+    assert open(LATIN_MANIFEST, "rb").read().count(b"\r") == 0

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Download the data v2 fonts (OFL Devanagari families from Google Fonts) into fonts/v2/.
+"""Download the data v2 fonts (OFL families from Google Fonts) into fonts/v2/.
 
-The list is data/fonts_v2.csv: 128 files from 68 families, all SIL Open Font License,
-fetched from github.com/google/fonts. Files already present are skipped.
+The lists are data/fonts_v2.csv (128 files, 68 Devanagari families) and data/fonts_latin.csv
+(43 files, 37 Latin-only families for English lines), all SIL Open Font License, fetched from
+github.com/google/fonts. Files already present are skipped.
 
 Example:
-    python scripts/download_fonts.py            # about 50 MB
+    python scripts/download_fonts.py            # about 70 MB
     python scripts/download_fonts.py --report   # also list which signboard characters each font lacks
 
 A missing glyph is not an error: the generator only gives a font the lines it can draw.
@@ -24,7 +25,7 @@ from typing import Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from indian_mirage.fonts import MANIFEST, font_file, read_font_info, read_manifest  # noqa: E402
+from indian_mirage.fonts import MANIFEST, MANIFESTS, font_file, read_font_info, read_manifest  # noqa: E402
 
 # Characters our labels use that some display fonts lack; reported per font with --report
 WATCH = "०१२३४५६७८९ळॅॲऑॉऍ़ँ॥।₹" + "0123456789AZaz"
@@ -48,12 +49,14 @@ def download(url: str, path: Path, retries: int = 3) -> None:
 
 def main(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--manifest", type=Path, default=MANIFEST)
+    ap.add_argument("--manifest", type=Path, action="append",
+                    help="font list (repeatable; default: data/fonts_v2.csv and data/fonts_latin.csv)")
     ap.add_argument("--out", type=Path, default=Path("fonts/v2"))
     ap.add_argument("--report", action="store_true", help="print the watched characters each font lacks")
     args = ap.parse_args(argv)
 
-    rows = read_manifest(args.manifest)
+    manifests = args.manifest or [m for m in MANIFESTS if m.exists()]
+    rows = [dict(r, _devanagari=Path(m).resolve() == MANIFEST.resolve()) for m in manifests for r in read_manifest(m)]
     fetched = failed = 0
     lacking: dict[str, list[str]] = {}
     for row in rows:
@@ -67,7 +70,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                 print(f"  FAILED {row['file']}: {exc}", file=sys.stderr)
                 continue
         codepoints, _ = read_font_info(path)
-        if sum(ord(ch) in codepoints for ch in BASIC) < len(BASIC) * 0.85:
+        if row["_devanagari"] and sum(ord(ch) in codepoints for ch in BASIC) < len(BASIC) * 0.85:
             print(f"  WARNING {row['file']}: covers few Devanagari letters", file=sys.stderr)
         miss = [ch for ch in WATCH if ord(ch) not in codepoints]
         if miss:

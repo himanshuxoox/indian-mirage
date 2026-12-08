@@ -29,6 +29,13 @@ def to_devanagari_digits(text: str) -> str:
     return text.translate(_TO_DEVA)
 
 
+_TO_ASCII = {v: k for k, v in _TO_DEVA.items()}
+
+
+def to_ascii_digits(text: str) -> str:
+    return text.translate(_TO_ASCII)
+
+
 def devanagari_share(text: str) -> float:
     letters = [ch for ch in text if not ch.isspace()]
     return sum(0x0900 <= ord(ch) <= 0x097F for ch in letters) / len(letters) if letters else 0.0

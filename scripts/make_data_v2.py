@@ -50,14 +50,16 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from indian_mirage.charset import build_charset  # noqa: E402
-from indian_mirage.fonts import MANIFEST, load_fonts, read_manifest  # noqa: E402
+from indian_mirage.fonts import MANIFESTS, load_fonts, read_manifest  # noqa: E402
 from indian_mirage.text import normalize  # noqa: E402
 from indian_mirage.textgen import (SignTextGenerator, collect_wiki_lines, english_case,  # noqa: E402
-                                   swap_matra, word_span)
+                                   swap_matra, to_ascii_digits, word_span)
 
-# Round 1 used wiki_hi .33, wiki_mr .14, sign .43, english .10. Its English came only from templates
-# (~150 words) and English test lines did not improve (11.1% -> 11.4%), so English Wikipedia joined.
-DEFAULT_MIX = "wiki_hi=0.31,wiki_mr=0.13,sign=0.42,english=0.06,wiki_en=0.08"
+# Track A round 1 used wiki_hi .33, wiki_mr .14, sign .43, english .10; its English came only from
+# templates (~150 words), so round 2 added English Wikipedia (wiki_hi .31, wiki_mr .13, sign .42,
+# english .06, wiki_en .08). Track B round 1 still read English worst (13.8% vs Track A's 10.9%),
+# so English is now 20% of the lines, plus English sign lines.
+DEFAULT_MIX = "wiki_hi=0.29,wiki_mr=0.12,sign=0.39,english=0.08,wiki_en=0.12"
 FONT_CATEGORY_WEIGHTS = {"sans_serif": 0.38, "serif": 0.22, "display": 0.28, "handwriting": 0.12}
 WIKI_CONFIGS = {"wiki_hi": "20231101.hi", "wiki_mr": "20231101.mr", "wiki_en": "20231101.en"}
 WATCH_CHARS = "ळॅॲऑॉ़ँ०१२३४५६७८९₹।॥"
@@ -137,15 +139,24 @@ def iter_text_file(path: Path) -> Iterator[str]:
 
 def collect_texts(counts: dict[str, int], rng: random.Random, keep: TextFilter, seed: int,
                   text_files: dict[str, Optional[Path]], span_rate: float = 0.0,
-                  matra_swap_rate: float = 0.0) -> tuple[list[tuple[str, str]], dict]:
+                  matra_swap_rate: float = 0.0, ascii_digit_rate: float = 0.0) -> tuple[list[tuple[str, str]], dict]:
     """[(text, source)] in shuffled order, plus notes on where text came from.
 
     With ``span_rate`` > 0 that share of lines is cut to a 1-3 word span (see textgen.SPAN_WEIGHTS),
     so crop lengths look like the detector's boxes. ``matra_swap_rate``: share of Devanagari lines
     with one े/ै/ो/ौ swapped (textgen.swap_matra; lines without these signs stay as they are).
+    ``ascii_digit_rate``: share of Hindi/Marathi Wikipedia lines whose Devanagari digits become
+    ASCII digits (Wikipedia writes १९४७, boards mostly 1947).
     """
     items: list[tuple[str, str]] = []
-    notes: dict = {"matra_swapped": 0}
+    notes: dict = {"matra_swapped": 0, "ascii_digits": 0}
+
+    def digits(text: str) -> str:
+        if ascii_digit_rate and rng.random() < ascii_digit_rate:
+            new = to_ascii_digits(text)
+            notes["ascii_digits"] += new != text
+            return new
+        return text
     counts = dict(counts)
 
     def span(text: str) -> str:
@@ -181,7 +192,7 @@ def collect_texts(counts: dict[str, int], rng: random.Random, keep: TextFilter, 
         if english:
             lines = [t for t in (keep(english_case(span(t), rng)) for t in found) if t][:n]
         else:
-            lines = [t for t in (keep(swap(span(t))) for t in found) if t][:n]
+            lines = [t for t in (keep(swap(digits(span(t)))) for t in found) if t][:n]
         if len(lines) < n:
             print(f"WARNING: only {len(lines)}/{n} {source} lines found", file=sys.stderr)
             if english:
@@ -208,9 +219,12 @@ def collect_texts(counts: dict[str, int], rng: random.Random, keep: TextFilter, 
 _W: dict = {}
 
 
-def _init_worker(font_dir: str, manifest: str, out_dir: str, seed: int, augment: bool) -> None:
-    from indian_mirage.fonts import read_manifest as _read
-    fonts = load_fonts(Path(font_dir), _read(Path(manifest)))
+def _manifest_rows(manifests) -> list[dict]:
+    return [row for m in manifests if Path(m).exists() for row in read_manifest(Path(m))]
+
+
+def _init_worker(font_dir: str, manifests: tuple, out_dir: str, seed: int, augment: bool) -> None:
+    fonts = load_fonts(Path(font_dir), _manifest_rows(manifests))
     by_cat: dict[str, list] = {}
     for f in fonts:
         by_cat.setdefault(f.category, []).append(f)
@@ -276,11 +290,14 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--n", type=int, default=2000, help="number of samples")
     ap.add_argument("--out", type=Path, default=Path("data/synth_v2"))
     ap.add_argument("--fonts-dir", type=Path, default=Path("fonts/v2"))
-    ap.add_argument("--manifest", type=Path, default=MANIFEST)
+    ap.add_argument("--manifest", type=Path, action="append",
+                    help="font list (repeatable; default: data/fonts_v2.csv and data/fonts_latin.csv)")
     ap.add_argument("--mix", default=DEFAULT_MIX, help=f"source weights (default {DEFAULT_MIX})")
     ap.add_argument("--hi-text", type=Path, help="Hindi text file instead of streaming Hindi Wikipedia")
     ap.add_argument("--mr-text", type=Path, help="Marathi text file instead of streaming Marathi Wikipedia")
     ap.add_argument("--en-text", type=Path, help="English text file instead of streaming English Wikipedia")
+    ap.add_argument("--ascii-digit-rate", type=float, default=0.85,
+                    help="share of Hindi/Marathi Wikipedia lines whose Devanagari digits become ASCII (0 = off)")
     ap.add_argument("--matra-swap-rate", type=float, default=0.2,
                     help="share of Devanagari lines with one े/ै/ो/ौ swapped, like board spellings (0 = off)")
     ap.add_argument("--min-chars", type=int, default=1)
@@ -301,7 +318,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         print("Pillow has no Raqm support: Devanagari would render wrongly. On Kaggle/Ubuntu run\n"
               "  apt-get -qq install -y libfribidi0 libraqm0", file=sys.stderr)
         return 2
-    present = load_fonts(args.fonts_dir, read_manifest(args.manifest))
+    manifests = tuple(str(m) for m in (args.manifest or MANIFESTS))
+    present = load_fonts(args.fonts_dir, _manifest_rows(manifests))
     if not present:
         print(f"No fonts in {args.fonts_dir}. Run scripts/download_fonts.py first.", file=sys.stderr)
         return 2
@@ -320,14 +338,14 @@ def main(argv: Optional[list[str]] = None) -> int:
     counts[max(counts, key=counts.get)] += args.n - sum(counts.values())
     items, notes = collect_texts(counts, rng, keep, args.seed,
                                  {"wiki_hi": args.hi_text, "wiki_mr": args.mr_text, "wiki_en": args.en_text},
-                                 args.span_rate, args.matra_swap_rate)
+                                 args.span_rate, args.matra_swap_rate, args.ascii_digit_rate)
     print(f"{len(items)} lines of text ({dict(Counter(s.split(':')[0] for _, s in items))}), "
           f"{sum(keep.drops.values())} dropped by the filter: {dict(keep.drops)}")
 
     (args.out / "images").mkdir(parents=True, exist_ok=True)
     pool_texts = [t for t, _ in items]
     jobs = [(i, text, source, [rng.choice(pool_texts) for _ in range(3)]) for i, (text, source) in enumerate(items)]
-    init = (str(args.fonts_dir), str(args.manifest), str(args.out), args.seed, not args.no_augment)
+    init = (str(args.fonts_dir), manifests, str(args.out), args.seed, not args.no_augment)
     workers = args.workers or os.cpu_count() or 1
     logs, drops = [], Counter(keep.drops)
     if workers == 1:

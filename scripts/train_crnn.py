@@ -10,8 +10,11 @@ render_log.jsonl). Lines with a character outside our charset, or too long for t
 (fewer CTC steps than the label needs), are left out and counted.
 
 Training: AdamW + one-cycle learning rate, CTC loss, mixed precision on a GPU, batches of
-crops with similar width (little padding), light extra augmentation on the fly (margin jitter,
-brightness/contrast, a little blur). After every epoch:
+crops with similar width (little padding), augmentation on the fly on top of data v2's own:
+--augment light = margin jitter, brightness/contrast, a little blur; --augment strong (default)
+adds slant, noise, JPEG, low resolution, motion blur, channel shuffle and inversion, because
+round 1 fitted the synthetic crops almost perfectly (train loss 0.004) while real crops stayed
+at 16% matched CER. After every epoch:
   * accuracy and CER on labels_val.txt (synthetic),
   * matched CER on the cached detector crops of the test photos (with --det-cache and --labels),
   * model_epoch_N.pt (weights for the recognizer) and latest.pt (everything, for --resume),
@@ -110,10 +113,45 @@ def light_augment(img: np.ndarray, rng: random.Random) -> np.ndarray:
     return img
 
 
-class LineDataset:
-    """Crops as RGB uint8, resized to the model height, with their class ids."""
+def strong_augment(img: np.ndarray, rng: random.Random) -> np.ndarray:
+    """Extra changes on a crop already resized to the model height (cheap at 48 px)."""
+    import cv2
+    h, w = img.shape[:2]
+    if rng.random() < 0.3:  # slant: shifts columns only, so no text leaves the crop vertically
+        s = rng.uniform(-0.25, 0.25)
+        pad = int(abs(s) * h) + 1
+        img = cv2.copyMakeBorder(img, 0, 0, pad, pad, cv2.BORDER_REPLICATE)
+        m = np.float32([[1, s, -s * h / 2], [0, 1, 0]])
+        img = cv2.warpAffine(img, m, (img.shape[1], h), borderMode=cv2.BORDER_REPLICATE)
+    if rng.random() < 0.2:  # low resolution: down and up again
+        f = rng.uniform(0.35, 0.7)
+        small = cv2.resize(img, (max(4, int(img.shape[1] * f)), max(4, int(h * f))), interpolation=cv2.INTER_AREA)
+        img = cv2.resize(small, (img.shape[1], h), interpolation=cv2.INTER_LINEAR)
+    if rng.random() < 0.1:  # horizontal motion blur
+        k = rng.choice((3, 5))
+        img = cv2.filter2D(img, -1, np.full((1, k), 1.0 / k, np.float32))
+    if rng.random() < 0.2:
+        noise = np.random.default_rng(rng.randrange(2**32)).normal(0, rng.uniform(2, 8), img.shape)
+        img = np.clip(img.astype(np.float32) + noise, 0, 255).astype(np.uint8)
+    if rng.random() < 0.2:
+        ok, buf = cv2.imencode(".jpg", img[:, :, ::-1], [cv2.IMWRITE_JPEG_QUALITY, rng.randint(25, 75)])
+        if ok:
+            img = cv2.imdecode(buf, cv2.IMREAD_COLOR)[:, :, ::-1]
+    if rng.random() < 0.2:
+        img = img[:, :, rng.sample(range(3), 3)]
+    if rng.random() < 0.05:
+        img = 255 - img
+    return np.ascontiguousarray(img)
 
-    def __init__(self, data_dir: Path, items: list, augment: bool = False, seed: int = 0):
+
+class LineDataset:
+    """Crops as RGB uint8, resized to the model height, with their class ids.
+
+    augment: "" (none), "light" or "strong" (light + strong_augment after resizing).
+    """
+
+    def __init__(self, data_dir: Path, items: list, augment="", seed: int = 0):
+        augment = "light" if augment is True else "" if augment is False else augment
         self.data_dir, self.items, self.augment, self.seed = Path(data_dir), items, augment, seed
         self.rng = random.Random(seed)
 
@@ -129,7 +167,10 @@ class LineDataset:
         img = img[:, :, ::-1]
         if self.augment:
             img = light_augment(np.ascontiguousarray(img), self.rng)
-        return resize_crop(np.ascontiguousarray(img)), ids
+        img = resize_crop(np.ascontiguousarray(img))
+        if self.augment == "strong":
+            img = strong_augment(img, self.rng)
+        return img, ids
 
 
 def worker_init(worker_id: int) -> None:
@@ -224,7 +265,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--device", default=None, help="default: cuda if available, else cpu")
     ap.add_argument("--no-amp", action="store_true", help="float32 only (mixed precision is used on a GPU)")
-    ap.add_argument("--no-augment", action="store_true")
+    ap.add_argument("--augment", choices=["strong", "light", "none"], default="strong")
+    ap.add_argument("--no-augment", action="store_true", help="same as --augment none")
     ap.add_argument("--hidden", type=int, default=DEFAULT_CONFIG["hidden"])
     ap.add_argument("--channels", default=",".join(map(str, DEFAULT_CONFIG["channels"])))
     ap.add_argument("--det-cache", type=Path, help="score matched CER on these cached crops after each epoch")
@@ -260,7 +302,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 2
 
     sampler = BucketBatchSampler(train_widths, args.batch, seed=args.seed)
-    loader = DataLoader(LineDataset(args.data, train_items, augment=not args.no_augment, seed=args.seed),
+    augment = "" if args.no_augment or args.augment == "none" else args.augment
+    loader = DataLoader(LineDataset(args.data, train_items, augment=augment, seed=args.seed),
                         batch_sampler=sampler, num_workers=args.workers, collate_fn=collate,
                         worker_init_fn=worker_init if args.workers else None,
                         pin_memory=device.startswith("cuda"), persistent_workers=args.workers > 0)

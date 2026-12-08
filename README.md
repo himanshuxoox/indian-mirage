@@ -27,7 +27,7 @@ v1.0 targets (Hindi + English, Devanagari + Latin):
 **Phase 1: recognizer** (gate **passed** by Track A on 2026-12-08: matched CER 15% or lower on the 110 photos with the same detector, and a lower CER than PaddleOCR on BSTD Hindi test words)
 
 - [x] Fixed-detector eval: PP-OCRv5 boxes and crops cached once (2,232 crops), any recognizer scored on the same crops; checked on Kaggle: cached texts give 19.17% again and PaddleOCR reads all 2,232 saved crops exactly as in its pipeline
-- [x] Synthetic data v2 generator: 68 OFL Devanagari font families, Hindi + Marathi + English Wikipedia, signboard text, photo effects; most lines cut to 1-3 words like detector boxes (first 2,000-crop sample checked on Kaggle)
+- [x] Synthetic data v2 generator: 68 OFL Devanagari font families + 37 Latin-only families for English lines, Hindi + Marathi + English Wikipedia (English 20% of lines; 85% of Wikipedia lines with Devanagari digits switched to ASCII digits, as on most boards), signboard text, photo effects; most lines cut to 1-3 words like detector boxes
 - [x] Track A: fine-tune PaddleOCR's Devanagari recognizer on data v2 (7.8 MB model). **Matched CER 19.17% → 14.68%, under the 15% gate** (round 2, 2026-12-07). Both rounds started from the official weights on Kaggle:
   - Round 1: 150k crops, 3 epochs, one T4: 16.42% / 15.59% / 15.30%
   - Round 2: 152k new crops with data changes from round 1's errors (English Wikipedia lines, board-style े/ै and ो/ौ spellings, fewer Devanagari digits and ₹), 4 epochs, two T4s: 16.15% / 15.09% / 14.92% / **14.68%** (the last epoch is the best, so no epoch was picked by its test score)
@@ -41,6 +41,7 @@ v1.0 targets (Hindi + English, Devanagari + Latin):
   | CPU time per photo, same 2-core machine | same as Track A | 2.0 s (Paddle, oneDNN off) | **0.25 s** (PyTorch) |
 
   Track B matches Track A on Devanagari lines (16.4% vs 16.0%) and beats it on long lines; it loses on English (13.8% vs 10.9%) and digits (it reads 9 as ९, 3 as ३). Synthetic val CER 0.8% against 16% on real crops: the gap is in the data, not the model size.
+- [ ] Track B round 2: 600k crops with the data changes above (ASCII digits, more English, Latin fonts) and stronger training augmentation (code ready 2026-12-08)
 - [x] BSTD Hindi test words (4,846 cropped words, not used for any Track A choice), each word read on its own on Kaggle CPU: PaddleOCR **CER 39.55%**, word accuracy 35.72%; Track A **CER 26.16%**, word accuracy 49.05% (2,062 words better, 373 worse; 95% interval of the CER gain, resampling whole photos: 11.6-15.2 points). Much of the gain: PaddleOCR answered 865 of the Hindi words with Latin letters, Track A 67
 
 Full roadmap: [docs/ROADMAP.md](docs/ROADMAP.md)
@@ -69,7 +70,7 @@ scripts/
   cache_detections.py   Phase 1: run the detector once on the test photos, save boxes + crops
   eval_fixed_det.py     Phase 1: score a recognizer on the cached crops (matched CER)
   eval_words.py         Phase 1: score a recognizer on cropped words (BSTD Hindi test words)
-  download_fonts.py     fetch the data v2 fonts (data/fonts_v2.csv) into fonts/v2/
+  download_fonts.py     fetch the data v2 fonts (data/fonts_v2.csv + data/fonts_latin.csv) into fonts/v2/
   make_data_v2.py       render synthetic data v2 (PaddleOCR label format + per-sample log)
   track_a_paddle.py     Track A: fine-tune PaddleOCR's Devanagari recognizer, export every epoch
   train_crnn.py         Track B: train our CRNN on data v2, score every epoch on the cached crops
@@ -79,7 +80,8 @@ notebooks/
   phase1_track_a_kaggle.ipynb    Track A on a Kaggle GPU: data v2, fine-tune, score every epoch
   phase1_bstd_kaggle.ipynb       BSTD Hindi test words: official model vs Track A (CPU)
   phase1_track_b_kaggle.ipynb    Track B on a Kaggle GPU (PyTorch, no Paddle): data v2, train, score
-data/fonts_v2.csv       the 128 font files (68 families) used by data v2
+data/fonts_v2.csv       the 128 Devanagari font files (68 families) used by data v2
+data/fonts_latin.csv    43 Latin-only font files (37 families) for English lines
 data/test_photos/       real test photos + labels (not committed), labelling rules
 tests/                  pytest suite
 ```
@@ -88,7 +90,7 @@ tests/                  pytest suite
 
 ```bash
 pip install -r requirements.txt
-python -m pytest -q                       # 56 tests, no GPU needed (the 2 Track B tests skip without torch)
+python -m pytest -q                       # 57 tests, no GPU needed (the 2 Track B tests skip without torch)
 
 # 1. Our own synthetic Hindi lines (needs Pillow with Raqm; fonts download into fonts/)
 python scripts/make_synthetic_lines.py --source wikipedia --n 300 --out data/synth_hindi_lines
@@ -172,7 +174,7 @@ The baseline runs with oneDNN off: PaddlePaddle 3.3 has a CPU bug where every pr
 | Noto Sans / Serif Devanagari | Fonts for synthetic lines | SIL Open Font License |
 | [Marathi Wikipedia](https://huggingface.co/datasets/wikimedia/wikipedia) (`20231101.mr`) | Text for data v2 | CC BY-SA 3.0 |
 | [English Wikipedia](https://huggingface.co/datasets/wikimedia/wikipedia) (`20231101.en`) | English text for data v2 | CC BY-SA 3.0 |
-| [Google Fonts](https://github.com/google/fonts) Devanagari families (68, listed in `data/fonts_v2.csv`) | Fonts for data v2 | SIL Open Font License |
+| [Google Fonts](https://github.com/google/fonts) Devanagari families (68, `data/fonts_v2.csv`) and Latin-only families (37, `data/fonts_latin.csv`) | Fonts for data v2 | SIL Open Font License |
 | [IndicPixel / BhartiOCR](https://huggingface.co/datasets/Faizaniqbal/BhartiOCR) | 13.25M synthetic samples, 23 Indic languages | Gated; GitHub says Apache 2.0, the HF card says "other": read the terms before training |
 | [IndicOCR](https://huggingface.co/bodhan-ai/indic-ocr) | Benchmark | Indic Open Model License v1.0 |
 | [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) | Phase 0 baseline, pretrained detector | Apache 2.0 |
