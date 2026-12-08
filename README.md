@@ -24,7 +24,7 @@ v1.0 targets (Hindi + English, Devanagari + Latin):
 - [x] PaddleOCR baseline on the real photos, final labels: **matched CER 19.2%** (shop boards 20.9%, road signs 14.5%), plain CER 61.3%, bag F1 50.5%, 32.9 s/photo on Kaggle CPU
 - [ ] IndicPixel/BhartiOCR baseline (gated; access requested)
 
-**Phase 1: recognizer** (in progress, gate: matched CER 15% or lower on the 110 photos with the same detector, reached by Track A; BSTD Hindi words still to check)
+**Phase 1: recognizer** (gate **passed** by Track A on 2026-12-08: matched CER 15% or lower on the 110 photos with the same detector, and a lower CER than PaddleOCR on BSTD Hindi test words)
 
 - [x] Fixed-detector eval: PP-OCRv5 boxes and crops cached once (2,232 crops), any recognizer scored on the same crops; checked on Kaggle: cached texts give 19.17% again and PaddleOCR reads all 2,232 saved crops exactly as in its pipeline
 - [x] Synthetic data v2 generator: 68 OFL Devanagari font families, Hindi + Marathi + English Wikipedia, signboard text, photo effects; most lines cut to 1-3 words like detector boxes (first 2,000-crop sample checked on Kaggle)
@@ -32,7 +32,7 @@ v1.0 targets (Hindi + English, Devanagari + Latin):
   - Round 1: 150k crops, 3 epochs, one T4: 16.42% / 15.59% / 15.30%
   - Round 2: 152k new crops with data changes from round 1's errors (English Wikipedia lines, board-style े/ै and ो/ौ spellings, fewer Devanagari digits and ₹), 4 epochs, two T4s: 16.15% / 15.09% / 14.92% / **14.68%** (the last epoch is the best, so no epoch was picked by its test score)
 - [ ] Track B: our own CRNN + CTC on data v2
-- [ ] BSTD Hindi test words as a second benchmark
+- [x] BSTD Hindi test words (4,846 cropped words, not used for any Track A choice), each word read on its own on Kaggle CPU: PaddleOCR **CER 39.55%**, word accuracy 35.72%; Track A **CER 26.16%**, word accuracy 49.05% (2,062 words better, 373 worse; 95% interval of the CER gain, resampling whole photos: 11.6-15.2 points). Much of the gain: PaddleOCR answered 865 of the Hindi words with Latin letters, Track A 67
 
 Full roadmap: [docs/ROADMAP.md](docs/ROADMAP.md)
 
