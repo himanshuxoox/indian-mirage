@@ -104,7 +104,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--rec-model-dir", default=None, help="inference model folder of a fine-tuned PaddleOCR model")
     ap.add_argument("--device", default="cpu")
     ap.add_argument("--enable-mkldnn", action="store_true")
-    ap.add_argument("--batch-size", type=int, default=6, help="6 = what PaddleOCR's pipeline uses")
+    ap.add_argument("--batch-size", type=int, default=None,
+                    help="default 6 for paddle (what PaddleOCR's pipeline uses), 1 for crnn (each crop on its own, "
+                         "as on a phone; padding in a batch changes a few CRNN readings)")
     ap.add_argument("--out-dir", type=Path, default=None, help="default outputs/fixed_det/<recognizer>")
     args = ap.parse_args(argv)
 
@@ -118,6 +120,8 @@ def main(argv: Optional[list[str]] = None) -> int:
           f"{len(entries) - len(missing)} with labels")
 
     recognize, name = None, "cached PaddleOCR texts"
+    if args.batch_size is None:
+        args.batch_size = 1 if args.recognizer == "crnn" else 6
     if args.recognizer == "paddle":
         recognize = PaddleRecognizer(args.rec_model, args.rec_model_dir, args.device,
                                      args.enable_mkldnn, args.batch_size)

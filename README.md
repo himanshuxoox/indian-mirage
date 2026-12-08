@@ -31,7 +31,16 @@ v1.0 targets (Hindi + English, Devanagari + Latin):
 - [x] Track A: fine-tune PaddleOCR's Devanagari recognizer on data v2 (7.8 MB model). **Matched CER 19.17% → 14.68%, under the 15% gate** (round 2, 2026-12-07). Both rounds started from the official weights on Kaggle:
   - Round 1: 150k crops, 3 epochs, one T4: 16.42% / 15.59% / 15.30%
   - Round 2: 152k new crops with data changes from round 1's errors (English Wikipedia lines, board-style े/ै and ो/ौ spellings, fewer Devanagari digits and ₹), 4 epochs, two T4s: 16.15% / 15.09% / 14.92% / **14.68%** (the last epoch is the best, so no epoch was picked by its test score)
-- [ ] Track B: our own CRNN + CTC on data v2 (4.7M parameters, PyTorch; code and Kaggle GPU notebook ready 2026-12-08, checked on CPU)
+- [x] Track B round 1: our own CRNN + CTC (4.66M parameters, PyTorch) trained from scratch on 400k data v2 crops, 20 epochs, 2 h on one T4 (2026-12-08). Better than PaddleOCR on both benchmarks, not yet better than Track A:
+
+  | | PaddleOCR official | Track A (fine-tuned) | Track B (own CRNN) |
+  |---|---|---|---|
+  | Matched CER, 110 photos | 19.17% | **14.68%** | 15.98% (16.12% reading each crop on its own) |
+  | BSTD Hindi words: CER / word accuracy | 39.55% / 35.72% | **26.16% / 49.05%** | 33.93% / 39.06% |
+  | Model file (float32) | 7.5 MB | 7.8 MB | 18.7 MB |
+  | CPU time per photo, same 2-core machine | same as Track A | 2.0 s (Paddle, oneDNN off) | **0.25 s** (PyTorch) |
+
+  Track B matches Track A on Devanagari lines (16.4% vs 16.0%) and beats it on long lines; it loses on English (13.8% vs 10.9%) and digits (it reads 9 as ९, 3 as ३). Synthetic val CER 0.8% against 16% on real crops: the gap is in the data, not the model size.
 - [x] BSTD Hindi test words (4,846 cropped words, not used for any Track A choice), each word read on its own on Kaggle CPU: PaddleOCR **CER 39.55%**, word accuracy 35.72%; Track A **CER 26.16%**, word accuracy 49.05% (2,062 words better, 373 worse; 95% interval of the CER gain, resampling whole photos: 11.6-15.2 points). Much of the gain: PaddleOCR answered 865 of the Hindi words with Latin letters, Track A 67
 
 Full roadmap: [docs/ROADMAP.md](docs/ROADMAP.md)

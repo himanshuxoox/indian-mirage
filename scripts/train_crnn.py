@@ -199,11 +199,15 @@ def score_synthetic(model, loader, codec: CTCCodec, device: str) -> dict:
 
 
 def score_real(model, codec: CTCCodec, device: str, det_cache: Path, labels: Path, out_dir: Path) -> dict:
-    """Matched CER on the cached detector crops (same scoring as Track A)."""
+    """Matched CER on the cached detector crops (same scoring as Track A).
+
+    Every crop is read on its own (batch 1), as a phone would: in a padded batch a few readings change
+    (round 1, last epoch: 15.98% in batches of 32, 16.12% one by one, 11% of crops read differently).
+    """
     from eval_fixed_det import eval_recognizer
     model.eval()
-    rec = CRNNRecognizer.from_model(model, codec, device, batch_size=32, name=f"crnn:{out_dir.name}")
-    summary, _ = eval_recognizer(det_cache, labels, rec, rec.name, out_dir, {"batch_size": 32, "device": device})
+    rec = CRNNRecognizer.from_model(model, codec, device, batch_size=1, name=f"crnn:{out_dir.name}")
+    summary, _ = eval_recognizer(det_cache, labels, rec, rec.name, out_dir, {"batch_size": 1, "device": device})
     return {"matched_cer": summary["matched_cer"], "bag_f1": summary["bag_f1"]}
 
 
