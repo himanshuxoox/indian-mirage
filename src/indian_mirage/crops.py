@@ -8,8 +8,13 @@ step for step: minimum-area rectangle around the box, corners ordered, a
 perspective warp with cubic interpolation and replicated borders, and a 90°
 turn for tall crops.
 
+Phase 2 adds the pipeline's text-line orientation step: when its classifier
+says a line is upside down, PaddleOCR turns the crop by 180° before reading it
+(``rotate_like_paddlex``).
+
 Adapted from PaddleX 3.7 (paddlex/inference/pipelines/components/common/
-crop_image_regions.py), Apache License 2.0, Copyright (c) 2024 PaddlePaddle Authors.
+crop_image_regions.py and warp_image.py), Apache License 2.0, Copyright (c) 2024
+PaddlePaddle Authors.
 
 Images are numpy arrays as OpenCV loads them (H x W x 3, BGR, uint8).
 """
@@ -69,3 +74,34 @@ def crop_quad(img: np.ndarray, poly: Sequence[Sequence[float]]) -> np.ndarray:
 def is_empty(crop: np.ndarray) -> bool:
     """PaddleOCR drops boxes whose crop has no pixels; so do we."""
     return crop.size == 0 or crop.shape[0] == 0 or crop.shape[1] == 0
+
+
+def rotate_like_paddlex(image: np.ndarray, angle: float) -> np.ndarray:
+    """Turn ``image`` by ``angle`` degrees (counter-clockwise) exactly as PaddleX's ``rotate_image``.
+
+    The output canvas grows to hold the turned image; cubic interpolation, black
+    border. For 180° this is a flip plus a one-pixel shift with a black edge, not
+    ``np.rot90``, and we keep that so recognizers read the same pixels as the pipeline.
+    """
+    if angle < 0 or angle >= 360:
+        raise ValueError("angle should be in range [0, 360)")
+    if angle < 1e-7:
+        return image
+    cv2 = _cv2()
+    h, w = image.shape[:2]
+    mat = cv2.getRotationMatrix2D((w / 2, h / 2), angle, 1.0)
+    cos, sin = np.abs(mat[0, 0]), np.abs(mat[0, 1])
+    new_w = int((h * sin) + (w * cos))
+    new_h = int((h * cos) + (w * sin))
+    mat[0, 2] += (new_w - w) / 2
+    mat[1, 2] += (new_h - h) / 2
+    return cv2.warpAffine(image, mat, (new_w, new_h), flags=cv2.INTER_CUBIC)
+
+
+def apply_orientation(crop: np.ndarray, indicator: int) -> np.ndarray:
+    """The crop the recognizer reads after the orientation step.
+
+    ``indicator`` is the pipeline's per-line value: 1 = upside down (turn 180°),
+    0 = upright, -1 = orientation step switched off.
+    """
+    return rotate_like_paddlex(crop, 180) if int(indicator) == 1 else crop

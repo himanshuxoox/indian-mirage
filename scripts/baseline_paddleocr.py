@@ -16,7 +16,8 @@ Example:
         --ocr-version PP-OCRv5 --device cpu --out-dir outputs/baseline_real
 
 Hindi (lang "hi") is supported by PP-OCRv5 and PP-OCRv3 in PaddleOCR 3.x, not
-PP-OCRv6, so PP-OCRv5 is the default here.
+PP-OCRv6, so PP-OCRv5 is the default here. That is about the recognizer: text
+detection is not tied to a language, and Phase 2 also tries PP-OCRv6 detectors.
 
 oneDNN (MKL-DNN) is OFF by default: PaddlePaddle 3.3 has a CPU regression where every
 prediction fails with "ConvertPirAttribute2RuntimeAttribute not support". Pass
@@ -74,20 +75,63 @@ def det_size_kwargs(image_size: tuple[int, int], det_max_side: int) -> dict:
     return {}
 
 
-def make_paddle_ocr(lang: str, ocr_version: Optional[str], device: str, enable_mkldnn: bool = False):
-    """The PaddleOCR pipeline exactly as the baseline uses it (no doc/textline orientation)."""
+# What PaddleOCR picks for lang "hi" + PP-OCRv5 when no model is named
+DEFAULT_DET_MODEL = "PP-OCRv5_server_det"
+DEFAULT_REC_MODEL = "devanagari_PP-OCRv5_mobile_rec"
+
+
+def pipeline_model_kwargs(lang: str, ocr_version: Optional[str],
+                          det_model: Optional[str] = None, det_model_dir: Optional[str] = None,
+                          rec_model: Optional[str] = None, rec_model_dir: Optional[str] = None,
+                          textline_ori_model: Optional[str] = None,
+                          textline_ori_model_dir: Optional[str] = None) -> dict:
+    """PaddleOCR() arguments that choose the models.
+
+    With no model given this is lang + ocr_version, as in the baseline. Naming any
+    detector or recognizer makes PaddleOCR ignore lang and ocr_version and fall back
+    to its pipeline defaults (Chinese PP-OCRv6 models), so then both models are named,
+    the missing one with the Hindi PP-OCRv5 default above. A text-line orientation
+    model switches the orientation step on (it is off in the baseline).
+    """
+    kwargs: dict = {}
+    if any((det_model, det_model_dir, rec_model, rec_model_dir)):
+        kwargs["text_detection_model_name"] = det_model or DEFAULT_DET_MODEL
+        kwargs["text_recognition_model_name"] = rec_model or DEFAULT_REC_MODEL
+        if det_model_dir:
+            kwargs["text_detection_model_dir"] = str(det_model_dir)
+        if rec_model_dir:
+            kwargs["text_recognition_model_dir"] = str(rec_model_dir)
+    else:
+        kwargs["lang"] = lang
+        if ocr_version:
+            kwargs["ocr_version"] = ocr_version
+    if textline_ori_model or textline_ori_model_dir:
+        kwargs["use_textline_orientation"] = True
+        if textline_ori_model:
+            kwargs["textline_orientation_model_name"] = textline_ori_model
+        if textline_ori_model_dir:
+            kwargs["textline_orientation_model_dir"] = str(textline_ori_model_dir)
+    else:
+        kwargs["use_textline_orientation"] = False
+    return kwargs
+
+
+def make_paddle_ocr(lang: str, ocr_version: Optional[str], device: str, enable_mkldnn: bool = False,
+                    **models):
+    """The PaddleOCR pipeline as the baseline uses it (no doc orientation or unwarping).
+
+    ``models`` are the optional model choices of ``pipeline_model_kwargs`` (Phase 2:
+    another detector, a fine-tuned recognizer, the text-line orientation step).
+    """
     from paddleocr import PaddleOCR  # imported here so tests don't need paddle
 
     kwargs = dict(
-        lang=lang,
         device=device,
         use_doc_orientation_classify=False,
         use_doc_unwarping=False,
-        use_textline_orientation=False,
         enable_mkldnn=enable_mkldnn,
+        **pipeline_model_kwargs(lang, ocr_version, **models),
     )
-    if ocr_version:
-        kwargs["ocr_version"] = ocr_version
     return PaddleOCR(**kwargs)
 
 
@@ -99,19 +143,22 @@ def run_paddle_ocr(ocr, path: Path, det_max_side: int = 1280) -> dict:
     """One photo through the pipeline: boxes, texts and scores, in PaddleOCR's own order.
 
     ``rec_polys[i]`` is the box of ``rec_texts[i]``. With the default score threshold
-    (0.0) every detected box gets a text, so rec_polys equals dt_polys.
+    (0.0) every detected box gets a text, so rec_polys equals dt_polys, and
+    ``angles[i]`` is the orientation step's verdict for that box (1 = read upside
+    down, 0 = upright, -1 = step off; empty when nothing was detected).
     """
     from PIL import Image
 
     with Image.open(path) as im:  # reads the header only
         size = im.size
-    out = {"rec_texts": [], "rec_scores": [], "rec_polys": [], "dt_polys": []}
+    out = {"rec_texts": [], "rec_scores": [], "rec_polys": [], "dt_polys": [], "angles": []}
     for res in ocr.predict(str(path), **det_size_kwargs(size, det_max_side)):
         data = res.json["res"]
         out["rec_texts"].extend(data.get("rec_texts", []))
         out["rec_scores"].extend(float(s) for s in data.get("rec_scores", []))
         out["rec_polys"].extend(_as_list(p) for p in data.get("rec_polys", []))
         out["dt_polys"].extend(_as_list(p) for p in data.get("dt_polys", []))
+        out["angles"].extend(int(a) for a in data.get("textline_orientation_angles", []))
     out["image_size"] = list(size)
     return out
 

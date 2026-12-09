@@ -41,8 +41,14 @@ v1.0 targets (Hindi + English, Devanagari + Latin):
   | CPU time per photo, same 2-core machine | same as Track A | 2.0 s (Paddle, oneDNN off) | **0.25 s** (PyTorch) |
 
   Track B matches Track A on Devanagari lines (16.4% vs 16.0%) and beats it on long lines; it loses on English (13.8% vs 10.9%) and digits (it reads 9 as ९, 3 as ३). Synthetic val CER 0.8% against 16% on real crops: the gap is in the data, not the model size.
-- [ ] Track B round 2: 600k crops with the data changes above (ASCII digits, more English, Latin fonts) and stronger training augmentation (code ready 2026-12-08)
+- [x] Track B round 2 (2026-12-09): 600k crops with the data changes above (ASCII digits, more English, Latin fonts) and stronger training augmentation, 20 epochs, 2.5 h on one T4: matched CER **15.61%** one crop at a time (round 1: 16.12%), BSTD CER 34.15% (round 1: 33.93%). Digit errors fell (digit substitutions 106 → 64), English barely moved (13.9% → 13.5%; the model also adds stray apostrophes and commas). Still behind Track A.
 - [x] BSTD Hindi test words (4,846 cropped words, not used for any Track A choice), each word read on its own on Kaggle CPU: PaddleOCR **CER 39.55%**, word accuracy 35.72%; Track A **CER 26.16%**, word accuracy 49.05% (2,062 words better, 373 worse; 95% interval of the CER gain, resampling whole photos: 11.6-15.2 points). Much of the gain: PaddleOCR answered 865 of the Hindi words with Latin letters, Track A 67
+
+**Phase 2: full pipeline on a phone-size detector** (started 2026-12-09, with Track A)
+
+- [ ] Detector shootout on the 110 photos, end to end with Track A: PP-OCRv5_mobile_det (4.7 MB), PP-OCRv6_tiny_det (1.9 MB) and PP-OCRv6_small_det (9.6 MB) against Phase 1's 84 MB server detector (14.68%; sizes as PaddleX lists them); detection at 1280 / 960 / 640 px; tiny text-line orientation model for upside-down lines. Matched CER, detection ms per photo, model size (`notebooks/phase2_detectors_kaggle.ipynb`)
+- [ ] Pipeline fixes from its errors: reading order on tilted boards, background text
+- [ ] Our own photo → JSON pipeline on ONNX Runtime (no Paddle at run time), int8, size and speed
 
 Full roadmap: [docs/ROADMAP.md](docs/ROADMAP.md)
 
@@ -54,7 +60,7 @@ src/indian_mirage/
   charset.py   recognizer classes (CTC blank + Devanagari + Latin + symbols), coverage report
   metrics.py   Levenshtein, CER, WER, matched CER, order-free word F1, corpus (micro-averaged) scores
   layout.py    put OCR boxes in reading order
-  crops.py     cut text-line crops exactly like PaddleOCR's pipeline
+  crops.py     cut text-line crops exactly like PaddleOCR's pipeline (and its 180° turn for upside-down lines)
   fixed_det.py detector cache: boxes, crops, PaddleOCR's own texts
   recognizers.py  one interface for every recognizer we compare
   fonts.py     data v2 fonts and their glyph coverage
@@ -67,7 +73,9 @@ scripts/
   baseline_paddleocr.py run PaddleOCR on a labelled folder, write results.csv + summary.json
   init_labels.py        create empty .txt label files for new photos
   build_test_set.py     build the real-photo test set (rotate, crop, strip EXIF, write labels)
-  cache_detections.py   Phase 1: run the detector once on the test photos, save boxes + crops
+  cache_detections.py   run the pipeline once on the test photos, save boxes + crops + texts
+                        (Phase 2: --det-model, --rec-model-dir, --textline-ori-model)
+  time_detectors.py     Phase 2: detection time per photo and model size for each detector
   eval_fixed_det.py     Phase 1: score a recognizer on the cached crops (matched CER)
   eval_words.py         Phase 1: score a recognizer on cropped words (BSTD Hindi test words)
   download_fonts.py     fetch the data v2 fonts (data/fonts_v2.csv + data/fonts_latin.csv) into fonts/v2/
@@ -80,6 +88,7 @@ notebooks/
   phase1_track_a_kaggle.ipynb    Track A on a Kaggle GPU: data v2, fine-tune, score every epoch
   phase1_bstd_kaggle.ipynb       BSTD Hindi test words: official model vs Track A (CPU)
   phase1_track_b_kaggle.ipynb    Track B on a Kaggle GPU (PyTorch, no Paddle): data v2, train, score
+  phase2_detectors_kaggle.ipynb  phone-size detectors end to end with Track A on the 110 photos (CPU)
 data/fonts_v2.csv       the 128 Devanagari font files (68 families) used by data v2
 data/fonts_latin.csv    43 Latin-only font files (37 families) for English lines
 data/test_photos/       real test photos + labels (not committed), labelling rules
