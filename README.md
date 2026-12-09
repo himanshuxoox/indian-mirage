@@ -46,8 +46,20 @@ v1.0 targets (Hindi + English, Devanagari + Latin):
 
 **Phase 2: full pipeline on a phone-size detector** (started 2026-12-09, with Track A)
 
-- [ ] Detector shootout on the 110 photos, end to end with Track A: PP-OCRv5_mobile_det (4.7 MB), PP-OCRv6_tiny_det (1.9 MB) and PP-OCRv6_small_det (9.6 MB) against Phase 1's 84 MB server detector (14.68%; sizes as PaddleX lists them); detection at 1280 / 960 / 640 px; tiny text-line orientation model for upside-down lines. Matched CER, detection ms per photo, model size (`notebooks/phase2_detectors_kaggle.ipynb`)
-- [ ] Pipeline fixes from its errors: reading order on tilted boards, background text
+- [x] Detector shootout (2026-12-09, `notebooks/phase2_detectors_kaggle.ipynb`): every setup end to end with Track A on the 110 photos, Kaggle CPU. **PP-OCRv6_small_det at 1280 px: matched CER 11.31%**, 3.4 points better than Phase 1's 84 MB server detector (95% interval 1.6-5.2 points, resampling whole photos), because PP-OCRv6 draws one box per line instead of one per word, so words stay in order:
+
+  | Detector, long side | Matched CER | Detector weights (float32) | Detection per photo, Kaggle CPU |
+  |---|---|---|---|
+  | PP-OCRv5_server_det, 1280 (Phase 1) | 14.68% | 87.9 MB | 29.5 s |
+  | PP-OCRv5_mobile_det, 1280 | 14.60% | 4.7 MB | 1.84 s |
+  | **PP-OCRv6_small_det, 1280** | **11.31%** | 9.8 MB | 2.46 s |
+  | PP-OCRv6_small_det, 960 | 12.61% | 9.8 MB | 1.17 s |
+  | PP-OCRv6_tiny_det, 1280 | 12.51% | 1.7 MB | 1.15 s |
+  | PP-OCRv6_tiny_det, 960 | 13.15% | 1.7 MB | 0.60 s |
+  | PP-OCRv6_small_det / tiny_det, 640 | 17.34% / 19.35% | | 0.51 / 0.22 s |
+
+  Times are the detection step alone, Paddle float32 without oneDNN on a Kaggle CPU (median of 30 photos; server detector 10), not phone numbers. The off-the-shelf orientation model (PP-LCNet_x0_25_textline_ori) made things worse (tiny at 1280: 12.51% → 31.71%): it turned 272 of 1,027 lines, a third of the Devanagari ones, although it did fix genuinely upside-down English lines.
+- [ ] Pipeline fixes from its errors: lines the detector misses (6 lines with PP-OCRv6_small_det vs 4 with the server detector, e.g. Devanagari on a green road sign), an orientation check that works for Devanagari, background text
 - [ ] Our own photo → JSON pipeline on ONNX Runtime (no Paddle at run time), int8, size and speed
 
 Full roadmap: [docs/ROADMAP.md](docs/ROADMAP.md)
