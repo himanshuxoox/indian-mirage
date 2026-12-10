@@ -74,6 +74,12 @@ v1.0 targets (Hindi + English, Devanagari + Latin):
   Times are medians of 28 photos run side by side; they are not phone numbers. "int8 weights" stores weights as int8 and computes in float32; full int8 (activations too) still loses 2.4 points on the recognizer
 - [ ] Phone timing (Phase 3): the same ONNX files in an Android app, to choose small vs tiny and the detection size
 
+**Phase 3: on the phone** (started 2026-12-10)
+
+- [x] Benchmark app `android/` (Kotlin, ONNX Runtime Android 1.22.0, OpenCV 4.10.0): pick a photo, choose detector, detection size, model files, threads and engine (CPU / XNNPACK / NNAPI), run the pipeline N times, see per-stage medians, boxes and text, copy the report. `ocr/OcrPipeline.kt` is a line-by-line port of `src/indian_mirage/onnx_ocr.py`; `ocr/ClipperOffset.kt` replaces pyclipper (checked against it in `tests/test_clipper_port.py`). The ONNX files go in `android/app/src/main/assets/models/` (not in git; copy from `models/onnx/`)
+- [ ] First phone numbers on a Snapdragon 865 (Realme X50 Pro; a flagship, so a budget phone will be slower)
+- [ ] Same check on a budget phone (~₹10k), the v1.0 target
+
 Full roadmap: [docs/ROADMAP.md](docs/ROADMAP.md)
 
 ## Repo layout
@@ -122,6 +128,7 @@ data/fonts_v2.csv       the 128 Devanagari font files (68 families) used by data
 data/fonts_latin.csv    43 Latin-only font files (37 families) for English lines
 data/test_photos/       real test photos + labels (not committed), labelling rules
 tests/                  pytest suite
+android/                Phase 3 benchmark app (Android Studio project; models go in app/src/main/assets/models/)
 ```
 
 ## Quick start
