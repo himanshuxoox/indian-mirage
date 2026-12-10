@@ -60,7 +60,19 @@ v1.0 targets (Hindi + English, Devanagari + Latin):
 
   Times are the detection step alone, Paddle float32 without oneDNN on a Kaggle CPU (median of 30 photos; server detector 10), not phone numbers. The off-the-shelf orientation model (PP-LCNet_x0_25_textline_ori) made things worse (tiny at 1280: 12.51% → 31.71%): it turned 272 of 1,027 lines, a third of the Devanagari ones, although it did fix genuinely upside-down English lines.
 - [ ] Pipeline fixes from its errors: lines the detector misses (6 lines with PP-OCRv6_small_det vs 4 with the server detector, e.g. Devanagari on a green road sign), an orientation check that works for Devanagari, background text
-- [ ] Our own photo → JSON pipeline on ONNX Runtime (no Paddle at run time), int8, size and speed
+- [x] **Gate 2 passed (2026-12-09): our own pipeline on ONNX Runtime, no Paddle, photo → JSON, PP-OCRv6_small_det at 1280 px + Track A: matched CER 11.15% on the 110 photos, 11.23% with int8 weights (4.8 MB for both models)** (gate: 12% or less, int8 loses under 1 point). `src/indian_mirage/onnx_ocr.py` ports PaddleX's detection pre/post-processing, box order, crops, recognition and CTC; `scripts/export_onnx.py`, `quantize_onnx.py`, `eval_pipeline.py`, `ocr_photo.py`. Same boxes as the Kaggle PaddleOCR runs for 1,154 of 1,158 (small) and 1,024 of 1,027 (tiny) boxes, the rest 1-2 px apart, and identical texts on all photos with the same boxes. Each crop read on its own, as on a phone:
+
+  | Setup (ONNX Runtime) | Matched CER | Model files | Per photo, 2-core x86 cloud CPU |
+  |---|---|---|---|
+  | **v6_small_det 1280 + Track A, float32** | **11.15%** | 9.9 + 7.9 MB | 1.35 s |
+  | v6_small_det 1280 + Track A, int8 weights | 11.23% | 2.6 + 2.1 MB | 0.88 s |
+  | v6_small_det 960 + Track A, float32 | 12.57% | 9.9 + 7.9 MB | 0.82 s |
+  | v6_tiny_det 1280 + Track A, float32 | 12.54% | 1.8 + 7.9 MB | 0.37 s |
+  | v6_tiny_det 1280 + Track A, int8 weights | 12.79% | 0.6 + 2.1 MB | 0.50 s |
+  | v6_tiny_det 960 + Track A, float32 | 13.23% | 1.8 + 7.9 MB | 0.26 s |
+
+  Times are medians of 28 photos run side by side; they are not phone numbers. "int8 weights" stores weights as int8 and computes in float32; full int8 (activations too) still loses 2.4 points on the recognizer
+- [ ] Phone timing (Phase 3): the same ONNX files in an Android app, to choose small vs tiny and the detection size
 
 Full roadmap: [docs/ROADMAP.md](docs/ROADMAP.md)
 
@@ -79,6 +91,7 @@ src/indian_mirage/
   textgen.py   Wikipedia chunks + signboard-style lines (Hindi, Marathi, English)
   render.py    draw a text-line crop and add phone-photo effects
   crnn.py      Track B: our CRNN (CNN + BiLSTM + CTC), checkpoints, recognizer for crops
+  onnx_ocr.py  Phase 2: our own OCR pipeline on ONNX Runtime (detect, crop, read, reading order)
 scripts/
   make_synthetic_lines.py  render Hindi text lines (Wikipedia or your text file) as image + .txt pairs
   peek_indicpixel.py    download one IndicPixel shard, save image + .txt pairs, report
@@ -88,6 +101,10 @@ scripts/
   cache_detections.py   run the pipeline once on the test photos, save boxes + crops + texts
                         (Phase 2: --det-model, --rec-model-dir, --textline-ori-model)
   time_detectors.py     Phase 2: detection time per photo and model size for each detector
+  export_onnx.py        Phase 2: PaddleOCR inference model -> .onnx + .json settings (Python 3.12 + paddle2onnx)
+  quantize_onnx.py      Phase 2: int8 copies of the ONNX models (weights only, dynamic, or calibrated static)
+  eval_pipeline.py      Phase 2: score our ONNX pipeline end to end; compare boxes with a PaddleOCR run
+  ocr_photo.py          Phase 2: photo -> JSON with our ONNX pipeline
   eval_fixed_det.py     Phase 1: score a recognizer on the cached crops (matched CER)
   eval_words.py         Phase 1: score a recognizer on cropped words (BSTD Hindi test words)
   download_fonts.py     fetch the data v2 fonts (data/fonts_v2.csv + data/fonts_latin.csv) into fonts/v2/
