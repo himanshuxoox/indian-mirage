@@ -65,8 +65,11 @@
         <TextView style="@style/BenchLabel" android:text="Detection size (long side)" />
         <Spinner android:id="@+id/sideSpinner" style="@style/BenchSpinner" />
 
-        <TextView style="@style/BenchLabel" android:text="Model files" />
+        <TextView style="@style/BenchLabel" android:text="Detector files" />
         <Spinner android:id="@+id/precisionSpinner" style="@style/BenchSpinner" />
+
+        <TextView style="@style/BenchLabel" android:text="Recognizer files" />
+        <Spinner android:id="@+id/recPrecisionSpinner" style="@style/BenchSpinner" />
 
         <TextView style="@style/BenchLabel" android:text="Threads" />
         <Spinner android:id="@+id/threadSpinner" style="@style/BenchSpinner" />

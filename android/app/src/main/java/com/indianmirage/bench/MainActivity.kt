@@ -67,6 +67,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var detSpinner: Spinner
     private lateinit var sideSpinner: Spinner
     private lateinit var precisionSpinner: Spinner
+    private lateinit var recPrecisionSpinner: Spinner
     private lateinit var threadSpinner: Spinner
     private lateinit var engineSpinner: Spinner
     private lateinit var repeatSpinner: Spinner
@@ -97,6 +98,7 @@ class MainActivity : AppCompatActivity() {
         detSpinner = findViewById(R.id.detSpinner)
         sideSpinner = findViewById(R.id.sideSpinner)
         precisionSpinner = findViewById(R.id.precisionSpinner)
+        recPrecisionSpinner = findViewById(R.id.recPrecisionSpinner)
         threadSpinner = findViewById(R.id.threadSpinner)
         engineSpinner = findViewById(R.id.engineSpinner)
         repeatSpinner = findViewById(R.id.repeatSpinner)
@@ -112,6 +114,7 @@ class MainActivity : AppCompatActivity() {
         detSpinner.fill(detectors.map { it.second })
         sideSpinner.fill(sides.map { "$it px" })
         precisionSpinner.fill(precisions.map { it.second })
+        recPrecisionSpinner.fill(precisions.map { it.second })
         threadSpinner.fill(threadChoices.map { if (it == 0) "auto" else "$it" })
         engineSpinner.fill(engines)
         repeatSpinner.fill(repeatChoices.map { if (it == 0) "first run only" else "$it runs (median)" })
@@ -194,14 +197,14 @@ class MainActivity : AppCompatActivity() {
     private fun asset(name: String): ByteArray = assets.open("models/$name").use { it.readBytes() }
 
     /** (Re)load the two ONNX sessions when the model files, threads or engine change. */
-    private fun ensurePipeline(det: String, precision: String, run: RunOptions) {
-        val key = "$det$precision|${run.threads}|${run.provider}"
+    private fun ensurePipeline(det: String, detPrecision: String, recPrecision: String, run: RunOptions) {
+        val key = "$det$detPrecision|$recPrecision|${run.threads}|${run.provider}"
         if (key == pipelineKey && pipeline != null) return
         pipeline?.let { it.detector.close(); it.recognizer.close() }
         pipeline = null
         val t0 = System.nanoTime()
-        val detName = "$det$precision"
-        val recName = "track_a_rec$precision"
+        val detName = "$det$detPrecision"
+        val recName = "track_a_rec$recPrecision"
         val detector = Detector(env, asset("$detName.onnx"), ModelInfo(String(asset("$detName.json"))), run)
         val recognizer = Recognizer(env, asset("$recName.onnx"), ModelInfo(String(asset("$recName.json"))), run)
         loadMs = (System.nanoTime() - t0) / 1e6
@@ -214,6 +217,7 @@ class MainActivity : AppCompatActivity() {
         val det = detectors[detSpinner.selectedItemPosition]
         val side = sides[sideSpinner.selectedItemPosition]
         val precision = precisions[precisionSpinner.selectedItemPosition]
+        val recPrecision = precisions[recPrecisionSpinner.selectedItemPosition]
         val runOpts = RunOptions(threadChoices[threadSpinner.selectedItemPosition], engines[engineSpinner.selectedItemPosition])
         val repeats = repeatChoices[repeatSpinner.selectedItemPosition]
         val minW = minWidths[minWidthSpinner.selectedItemPosition]
@@ -221,13 +225,13 @@ class MainActivity : AppCompatActivity() {
         reportView.text = "Chal raha hai..."
         thread {
             try {
-                ensurePipeline(det.first, precision.first, runOpts)
+                ensurePipeline(det.first, precision.first, recPrecision.first, runOpts)
                 val p = pipeline!!
                 p.recognizer.minWidth = minW
                 val first = p.run(img, side)
                 val timed = (0 until repeats).map { p.run(img, side) }
                 val bmp = preview(img, first.boxes)
-                val text = buildReport(det.second, precision.second, side, runOpts, repeats, first, timed)
+                val text = buildReport(det.second, precision.second, recPrecision.second, side, runOpts, repeats, first, timed)
                 runOnUiThread {
                     report = text + "\n\nText:\n" + first.lines.joinToString("\n")
                     reportView.text = text
@@ -292,16 +296,18 @@ class MainActivity : AppCompatActivity() {
         val det = detectors[detSpinner.selectedItemPosition]
         val side = sides[sideSpinner.selectedItemPosition]
         val precision = precisions[precisionSpinner.selectedItemPosition]
+        val recPrecision = precisions[recPrecisionSpinner.selectedItemPosition]
         val runOpts = RunOptions(threadChoices[threadSpinner.selectedItemPosition], engines[engineSpinner.selectedItemPosition])
         val minW = minWidths[minWidthSpinner.selectedItemPosition]
         val threadsTag = if (runOpts.threads == 0) "auto" else "${runOpts.threads}"
-        val tag = "${det.first}_${side}${precision.first}_t${threadsTag}_${runOpts.provider.lowercase(Locale.US)}" +
+        val recTag = if (recPrecision.first == precision.first) "" else "_rec" + recPrecision.first.ifEmpty { "_f32" }.removePrefix("_")
+        val tag = "${det.first}_${side}${precision.first}${recTag}_t${threadsTag}_${runOpts.provider.lowercase(Locale.US)}" +
             (if (minW != 320) "_mw$minW" else "")
         setBusy(true)
         reportView.text = "Test set: model load..."
         thread {
             try {
-                ensurePipeline(det.first, precision.first, runOpts)
+                ensurePipeline(det.first, precision.first, recPrecision.first, runOpts)
                 val p = pipeline!!
                 p.recognizer.minWidth = minW
                 val tempStart = batteryTempC()
@@ -343,8 +349,8 @@ class MainActivity : AppCompatActivity() {
                 val sb = StringBuilder()
                 sb.append("Indian Mirage test-set run\n")
                 sb.append("Device: ${Build.MANUFACTURER} ${Build.MODEL}, SoC $soc, Android ${Build.VERSION.RELEASE}\n")
-                sb.append("Settings: ${det.second}, ${precision.second}, $side px; engine ${runOpts.provider}, threads $threadsTag; " +
-                    "recognizer min width $minW px\n")
+                sb.append("Settings: ${det.second}, ${precision.second}, $side px; recognizer ${recPrecision.second}, " +
+                    "min width $minW px; engine ${runOpts.provider}, threads $threadsTag\n")
                 sb.append("Photos: ${totals.size} (failed $failed), wall time ${fmt(wallS)} s, model load ${fmt(loadMs)} ms\n")
                 sb.append(String.format(Locale.US, "Battery: %.1f -> %.1f C\n", tempStart, tempEnd))
                 sb.append("Per photo (ms):      median      p90      max\n")
@@ -383,7 +389,7 @@ class MainActivity : AppCompatActivity() {
         return if (s.size % 2 == 1) s[s.size / 2] else (s[s.size / 2 - 1] + s[s.size / 2]) / 2
     }
 
-    private fun buildReport(det: String, precision: String, side: Int, run: RunOptions, repeats: Int,
+    private fun buildReport(det: String, precision: String, recPrecision: String, side: Int, run: RunOptions, repeats: Int,
                             first: OcrResult, timed: List<OcrResult>): String {
         val mi = Debug.MemoryInfo()
         Debug.getMemoryInfo(mi)
@@ -395,7 +401,7 @@ class MainActivity : AppCompatActivity() {
             "${Runtime.getRuntime().availableProcessors()} cores\n")
         sb.append("Photo: ${img.cols()} x ${img.rows()} px (decode ${fmt(decodeMs)} ms)\n")
         sb.append("Detector: $det, $precision, ${side} px -> input ${first.detInput[1]} x ${first.detInput[0]}\n")
-        sb.append("Recognizer: Track A, $precision, min width ${pipeline?.recognizer?.minWidth ?: 320} px\n")
+        sb.append("Recognizer: Track A, $recPrecision, min width ${pipeline?.recognizer?.minWidth ?: 320} px\n")
         sb.append("Engine: ${run.provider}, threads ${if (run.threads == 0) "auto" else run.threads}\n")
         sb.append("Model load: ${fmt(loadMs)} ms; boxes ${first.boxes.size}, lines ${first.lines.size}\n")
         sb.append("First run total: ${fmt(first.timingMs["total_ms"] ?: 0.0)} ms\n")
