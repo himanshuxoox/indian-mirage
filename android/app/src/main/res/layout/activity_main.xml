@@ -77,6 +77,9 @@
         <TextView style="@style/BenchLabel" android:text="Timing" />
         <Spinner android:id="@+id/repeatSpinner" style="@style/BenchSpinner" />
 
+        <TextView style="@style/BenchLabel" android:text="Recognizer min width" />
+        <Spinner android:id="@+id/minWidthSpinner" style="@style/BenchSpinner" />
+
         <ImageView
             android:id="@+id/imageView"
             android:layout_width="match_parent"

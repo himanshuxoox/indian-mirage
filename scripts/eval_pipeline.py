@@ -61,6 +61,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--det-max-side", type=int, default=1280)
     ap.add_argument("--rec-batch-size", type=int, default=1, help="1 = each crop on its own (phone); 6 = PaddleOCR")
     ap.add_argument("--threads", type=int, default=0, help="ONNX Runtime threads (0 = its default)")
+    ap.add_argument("--rec-min-width", type=int, default=0,
+                    help="pad crops narrower than this (at 48 px high) to it; 0 = the model's setting (320)")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--out-dir", type=Path, default=Path("outputs/onnx_e2e"))
     ap.add_argument("--save-json", action="store_true", help="one <photo>.json per photo in OUT/json")
@@ -77,6 +79,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(f"No images in {args.images}", file=sys.stderr)
         return 1
     ocr = OnnxOCR(args.det_model, args.rec_model, args.det_max_side, args.rec_batch_size, args.threads)
+    if args.rec_min_width:
+        ocr.recognizer.image_shape = [3, ocr.recognizer.image_shape[1], args.rec_min_width]
     print(f"{len(pairs)} photos; detector {ocr.detector.name} at {args.det_max_side} px, "
           f"recognizer {ocr.recognizer.settings['model_name']}, batch {args.rec_batch_size}")
     timings, checks = [], []
@@ -100,7 +104,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     rows, score = evaluate(pairs, predict, progress_every=10)
     settings = {"engine": "indian_mirage.onnx_ocr (ONNX Runtime)", "det_model": str(args.det_model),
                 "rec_model": str(args.rec_model), "det_max_side": args.det_max_side,
-                "rec_batch_size": args.rec_batch_size, "threads": args.threads}
+                "rec_batch_size": args.rec_batch_size, "threads": args.threads,
+                "rec_min_width": ocr.recognizer.image_shape[2]}
     summary = write_outputs(rows, score, args.out_dir, settings)
     summary["timing_ms"] = timing_summary(timings)
     if checks:

@@ -70,6 +70,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var threadSpinner: Spinner
     private lateinit var engineSpinner: Spinner
     private lateinit var repeatSpinner: Spinner
+    private lateinit var minWidthSpinner: Spinner
     private lateinit var pickButton: Button
     private lateinit var runButton: Button
     private lateinit var copyButton: Button
@@ -84,6 +85,7 @@ class MainActivity : AppCompatActivity() {
     private val threadChoices = listOf(0, 1, 2, 4, 8)
     private val engines = listOf("CPU", "XNNPACK", "NNAPI")
     private val repeatChoices = listOf(5, 10, 20, 0)
+    private val minWidths = listOf(320, 160)
 
     private val picker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) loadPhoto(uri)
@@ -98,6 +100,7 @@ class MainActivity : AppCompatActivity() {
         threadSpinner = findViewById(R.id.threadSpinner)
         engineSpinner = findViewById(R.id.engineSpinner)
         repeatSpinner = findViewById(R.id.repeatSpinner)
+        minWidthSpinner = findViewById(R.id.minWidthSpinner)
         pickButton = findViewById(R.id.pickButton)
         runButton = findViewById(R.id.runButton)
         copyButton = findViewById(R.id.copyButton)
@@ -112,6 +115,7 @@ class MainActivity : AppCompatActivity() {
         threadSpinner.fill(threadChoices.map { if (it == 0) "auto" else "$it" })
         engineSpinner.fill(engines)
         repeatSpinner.fill(repeatChoices.map { if (it == 0) "first run only" else "$it runs (median)" })
+        minWidthSpinner.fill(minWidths.map { if (it == 320) "320 px (PaddleX)" else "$it px" })
 
         if (!OpenCVLoader.initLocal()) {
             reportView.text = "OpenCV could not be loaded"
@@ -212,12 +216,14 @@ class MainActivity : AppCompatActivity() {
         val precision = precisions[precisionSpinner.selectedItemPosition]
         val runOpts = RunOptions(threadChoices[threadSpinner.selectedItemPosition], engines[engineSpinner.selectedItemPosition])
         val repeats = repeatChoices[repeatSpinner.selectedItemPosition]
+        val minW = minWidths[minWidthSpinner.selectedItemPosition]
         setBusy(true)
         reportView.text = "Chal raha hai..."
         thread {
             try {
                 ensurePipeline(det.first, precision.first, runOpts)
                 val p = pipeline!!
+                p.recognizer.minWidth = minW
                 val first = p.run(img, side)
                 val timed = (0 until repeats).map { p.run(img, side) }
                 val bmp = preview(img, first.boxes)
@@ -287,14 +293,17 @@ class MainActivity : AppCompatActivity() {
         val side = sides[sideSpinner.selectedItemPosition]
         val precision = precisions[precisionSpinner.selectedItemPosition]
         val runOpts = RunOptions(threadChoices[threadSpinner.selectedItemPosition], engines[engineSpinner.selectedItemPosition])
+        val minW = minWidths[minWidthSpinner.selectedItemPosition]
         val threadsTag = if (runOpts.threads == 0) "auto" else "${runOpts.threads}"
-        val tag = "${det.first}_${side}${precision.first}_t${threadsTag}_${runOpts.provider.lowercase(Locale.US)}"
+        val tag = "${det.first}_${side}${precision.first}_t${threadsTag}_${runOpts.provider.lowercase(Locale.US)}" +
+            (if (minW != 320) "_mw$minW" else "")
         setBusy(true)
         reportView.text = "Test set: model load..."
         thread {
             try {
                 ensurePipeline(det.first, precision.first, runOpts)
                 val p = pipeline!!
+                p.recognizer.minWidth = minW
                 val tempStart = batteryTempC()
                 val warm = Imgcodecs.imread(files[0].absolutePath, Imgcodecs.IMREAD_COLOR)
                 if (!warm.empty()) p.run(warm, side)
@@ -334,7 +343,8 @@ class MainActivity : AppCompatActivity() {
                 val sb = StringBuilder()
                 sb.append("Indian Mirage test-set run\n")
                 sb.append("Device: ${Build.MANUFACTURER} ${Build.MODEL}, SoC $soc, Android ${Build.VERSION.RELEASE}\n")
-                sb.append("Settings: ${det.second}, ${precision.second}, $side px; engine ${runOpts.provider}, threads $threadsTag\n")
+                sb.append("Settings: ${det.second}, ${precision.second}, $side px; engine ${runOpts.provider}, threads $threadsTag; " +
+                    "recognizer min width $minW px\n")
                 sb.append("Photos: ${totals.size} (failed $failed), wall time ${fmt(wallS)} s, model load ${fmt(loadMs)} ms\n")
                 sb.append(String.format(Locale.US, "Battery: %.1f -> %.1f C\n", tempStart, tempEnd))
                 sb.append("Per photo (ms):      median      p90      max\n")
@@ -385,7 +395,7 @@ class MainActivity : AppCompatActivity() {
             "${Runtime.getRuntime().availableProcessors()} cores\n")
         sb.append("Photo: ${img.cols()} x ${img.rows()} px (decode ${fmt(decodeMs)} ms)\n")
         sb.append("Detector: $det, $precision, ${side} px -> input ${first.detInput[1]} x ${first.detInput[0]}\n")
-        sb.append("Recognizer: Track A, $precision\n")
+        sb.append("Recognizer: Track A, $precision, min width ${pipeline?.recognizer?.minWidth ?: 320} px\n")
         sb.append("Engine: ${run.provider}, threads ${if (run.threads == 0) "auto" else run.threads}\n")
         sb.append("Model load: ${fmt(loadMs)} ms; boxes ${first.boxes.size}, lines ${first.lines.size}\n")
         sb.append("First run total: ${fmt(first.timingMs["total_ms"] ?: 0.0)} ms\n")

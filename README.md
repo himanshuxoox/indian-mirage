@@ -77,8 +77,10 @@ v1.0 targets (Hindi + English, Devanagari + Latin):
 **Phase 3: on the phone** (started 2026-12-10)
 
 - [x] Benchmark app `android/` (Kotlin, ONNX Runtime Android 1.22.0, OpenCV 4.10.0): pick a photo, choose detector, detection size, model files, threads and engine (CPU / XNNPACK / NNAPI), run the pipeline N times, see per-stage medians, boxes and text, copy the report. `ocr/OcrPipeline.kt` is a line-by-line port of `src/indian_mirage/onnx_ocr.py`; `ocr/ClipperOffset.kt` replaces pyclipper (checked against it in `tests/test_clipper_port.py`). The ONNX files go in `android/app/src/main/assets/models/` (not in git; copy from `models/onnx/`)
-- [ ] First phone numbers on a Snapdragon 865 (Realme X50 Pro; a flagship, so a budget phone will be slower)
-- [ ] Same check on a budget phone (~₹10k), the v1.0 target
+- [x] Phone = Python: on the 110 test photos the app gives the same matched CER as the Python pipeline (tiny 1280: 12.55% vs 12.54%; small 1280: 11.15% vs 11.15%; tiny 960: 13.21% vs 13.23%), with 99.7% of boxes identical. The app's "Run test set" button writes one JSON line per photo; `scripts/score_phone_results.py` scores it and compares it with Python
+- [x] First phone timing, Realme X50 Pro (Snapdragon 865, a 2020 flagship), float32, CPU, median per photo on the test set: tiny 960 **399 ms** (detection 137, recognition 242), tiny 1280 494 ms, small 1280 794 ms. Recognition is the bigger cost: about 230 ms per 100 characters. 4 threads = ONNX Runtime's default; XNNPACK was 2x slower; "int8 weights" files are smaller but not faster
+- [x] Less padding for the recognizer: PaddleX pads every crop to at least 320 px wide, but 76% of our crops are narrower (median 200 px). Padding to 160 instead (`Recognizer min width` in the app, `--rec-min-width 160` in `scripts/eval_pipeline.py`): on the phone tiny 960 goes from 399 to **316 ms** median per photo (recognition -31%), matched CER 13.21% -> 13.33%
+- [ ] Same check on a budget phone (~₹10k), the v1.0 target. Rough stand-in: the X50 Pro limited to 2 threads takes 412 ms (tiny 960, min width 160); a real budget phone is likely slower
 
 Full roadmap: [docs/ROADMAP.md](docs/ROADMAP.md)
 

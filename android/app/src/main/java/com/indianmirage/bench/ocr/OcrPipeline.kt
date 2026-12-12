@@ -377,11 +377,14 @@ class Recognizer(private val env: OrtEnvironment, model: ByteArray, val info: Mo
     private val characters: List<String> =
         listOf("blank") + info.characters + (if (info.useSpaceChar) listOf(" ") else emptyList())
 
+    /** Crops narrower than this (after resizing to 48 px high) are padded to it. PaddleX uses 320. */
+    var minWidth: Int = 320
+
     /** Each crop on its own (batch 1), as the phone will read. */
     fun read(crop: Mat, timing: MutableMap<String, Double>): Pair<String, Float> {
         val t0 = System.nanoTime()
         val input = if (info.rgb) Mat().also { Imgproc.cvtColor(crop, it, Imgproc.COLOR_BGR2RGB) } else crop
-        val (x, w) = recResizeNorm(input)
+        val (x, w) = recResizeNorm(input, 48, minWidth)
         if (input !== crop) input.release()
         val t1 = System.nanoTime()
         var steps = 0
