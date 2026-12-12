@@ -1,0 +1,92 @@
+"""Phase 4: BSTD training words for Track A (prepare_bstd_rec.py) and extra label files in track_a_paddle.py."""
+
+import json
+import os
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+
+cv2 = pytest.importorskip("cv2")
+
+from prepare_bstd_rec import check_word, load_dict, main as prepare_main, parse_repeat  # noqa: E402
+
+
+def _fake_bstd(root: Path) -> Path:
+    rec = root / "Recognition"
+    items = {}
+    words = [("train", "hindi", "a.jpg", "नमस्ते"), ("train", "hindi", "b.jpg", "दि‍ल्ली"),  # ZWJ dropped by normalize
+             ("train", "hindi", "c.jpg", "தமிழ்"), ("train", "hindi", "d.jpg", "क" * 30),
+             ("train", "hindi", "e.jpg", ""), ("train", "english", "f.jpg", "HOTEL"),
+             ("train", "marathi", "g.jpg", "पुणे"), ("train", "hindi", "missing.jpg", "घर")]
+    for split, lang, name, text in words:
+        folder = rec / split / lang
+        folder.mkdir(parents=True, exist_ok=True)
+        if name != "missing.jpg":
+            cv2.imwrite(str(folder / name), np.full((24, 60, 3), 200, np.uint8))
+        items[name] = {"path": f"Recognition/{split}/{lang}/{name}", "language": lang, "text": text}
+    (rec / "train_recognition_data.json").write_text(json.dumps(items, ensure_ascii=False), encoding="utf-8")
+    return rec
+
+
+def _dict(path: Path) -> Path:
+    chars = sorted(set("नमस्तेदिल्लीकपुणेघर" + "HOTEL"))
+    path.write_text("\n".join(chars) + "\n", encoding="utf-8")
+    return path
+
+
+def test_helpers(tmp_path):
+    d = load_dict(_dict(tmp_path / "dict.txt"))
+    assert " " in d and "न" in d and "த" not in d
+    assert " " not in load_dict(tmp_path / "dict.txt", use_space_char=False)
+    assert parse_repeat("hindi=3, marathi=2") == {"hindi": 3, "marathi": 2}
+    assert check_word("", d, 25) == "empty"
+    assert check_word("क" * 26, d, 25) == "too_long"
+    assert check_word("தமிழ்", d, 25) == "char_not_in_dict"
+    assert check_word("नमस्ते", d, 25) is None
+
+
+def test_prepare_bstd(tmp_path):
+    rec = _fake_bstd(tmp_path / "bstd")
+    out = tmp_path / "data"
+    code = prepare_main(["--data", str(tmp_path / "bstd"), "--dict", str(_dict(tmp_path / "dict.txt")),
+                         "--out", str(out), "--repeat", "hindi=3"])
+    assert code == 0
+    assert (out / "bstd").is_symlink() and Path(os.path.realpath(out / "bstd")) == rec.resolve()
+    lines = (out / "labels_bstd.txt").read_text(encoding="utf-8").splitlines()
+    hindi = [l for l in lines if "/hindi/" in l]
+    assert sorted(set(hindi)) == ["bstd/train/hindi/a.jpg\tनमस्ते", "bstd/train/hindi/b.jpg\tदिल्ली"]
+    assert len(hindi) == 6  # 2 kept words x 3
+    assert "bstd/train/english/f.jpg\tHOTEL" in lines and "bstd/train/marathi/g.jpg\tपुणे" in lines
+    for line in set(lines):  # every path resolves from the data folder, as PaddleOCR reads it
+        assert (out / line.split("\t")[0]).exists()
+    report = json.loads((out / "labels_bstd.txt.report.json").read_text(encoding="utf-8"))
+    assert report["languages"]["hindi"]["dropped"] == {"char_not_in_dict": 1, "too_long": 1, "empty": 1,
+                                                       "missing_image": 1}
+    assert report["lines"] == len(lines) == 8 and report["licence"].startswith("CC BY-SA 4.0")
+    # running again with the same link works; the test split is refused
+    assert prepare_main(["--data", str(rec), "--dict", str(tmp_path / "dict.txt"), "--out", str(out)]) == 0
+    with pytest.raises(SystemExit):
+        prepare_main(["--data", str(rec), "--dict", str(tmp_path / "dict.txt"), "--out", str(out), "--split", "test"])
+
+
+def test_track_a_extra_labels(tmp_path):
+    yaml = pytest.importorskip("yaml")
+    from track_a_paddle import main, train_overrides
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "labels.txt").write_text("images/0.jpg\tक\n", encoding="utf-8")
+    (data / "labels_bstd.txt").write_text("bstd/train/hindi/a.jpg\tख\n", encoding="utf-8")
+    opts = dict(o.split("=", 1) for o in train_overrides(data, tmp_path / "out", extra_labels=["labels_bstd.txt"]))
+    value = opts["Train.dataset.label_file_list"]
+    assert yaml.safe_load(value) == [str((data / "labels.txt").resolve()), str((data / "labels_bstd.txt").resolve())]
+    assert yaml.safe_load(opts["Eval.dataset.label_file_list"]) == [str((data / "labels.txt").resolve())]
+    repo = tmp_path / "repo"
+    assert main(["train", "--repo", str(repo), "--data", str(data), "--out", str(tmp_path / "o"),
+                 "--extra-labels", "nope.txt", "--dry-run"]) == 2
+    assert main(["train", "--repo", str(repo), "--data", str(data), "--out", str(tmp_path / "o"),
+                 "--extra-labels", "labels_bstd.txt", "--dry-run"]) == 0
+    assert "labels_bstd.txt" in (tmp_path / "o" / "train_command.txt").read_text(encoding="utf-8")

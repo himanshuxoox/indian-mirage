@@ -48,10 +48,15 @@ PRETRAINED = ("https://paddle-model-ecology.bj.bcebos.com/paddlex/official_pretr
 def train_overrides(data_dir: Path, out_dir: Path, epochs: int = 8, lr: float = 1e-4, batch: int = 48,
                     workers: int = 4, gpu: bool = True, eval_every: int = 2000,
                     pretrained: Optional[str] = PRETRAINED, warmup_epochs: float = 1.0,
-                    distributed: bool = False) -> list[str]:
-    """The -o overrides for PaddleOCR's tools/train.py (fine-tuning settings)."""
+                    distributed: bool = False, extra_labels: Optional[list[str]] = None) -> list[str]:
+    """The -o overrides for PaddleOCR's tools/train.py (fine-tuning settings).
+
+    ``extra_labels``: more label files in ``data_dir`` (e.g. labels_bstd.txt from
+    prepare_bstd_rec.py) trained on together with labels.txt; every line of every file is used.
+    """
     data_dir, out_dir = Path(data_dir).resolve(), Path(out_dir).resolve()
     train_list, val_list = data_dir / "labels.txt", data_dir / "labels_val.txt"
+    train_lists = [train_list] + [data_dir / name for name in (extra_labels or [])]
     opts = [
         f"Global.use_gpu={str(gpu).lower()}",
         f"Global.distributed={str(distributed).lower()}",
@@ -63,7 +68,7 @@ def train_overrides(data_dir: Path, out_dir: Path, epochs: int = 8, lr: float = 
         f"Optimizer.lr.learning_rate={lr}",
         f"Optimizer.lr.warmup_epoch={warmup_epochs}",
         f"Train.dataset.data_dir={data_dir}",
-        f"Train.dataset.label_file_list=[{train_list}]",
+        f"Train.dataset.label_file_list=[{', '.join(str(t) for t in train_lists)}]",
         f"Train.sampler.first_bs={batch}",
         f"Train.loader.batch_size_per_card={batch}",
         f"Train.loader.num_workers={workers}",
@@ -135,6 +140,8 @@ def main(argv: Optional[list[str]] = None) -> int:
                     help="weights to start from: URL or checkpoint prefix such as round1/iter_epoch_3 ('' = from scratch)")
     tr.add_argument("--resume", action="store_true",
                     help="continue from OUT/latest (model, optimizer, epoch) if it exists, e.g. after a session restart")
+    tr.add_argument("--extra-labels", default="",
+                    help="comma-separated label files in --data to train on as well, e.g. labels_bstd.txt (Phase 4)")
     tr.add_argument("--cpu", action="store_true")
     tr.add_argument("--dry-run", action="store_true", help="print the command only")
     ex = sub.add_parser("export", help="export checkpoints to inference models")
@@ -156,10 +163,15 @@ def main(argv: Optional[list[str]] = None) -> int:
         if not (args.data / "labels.txt").exists():
             print(f"{args.data}/labels.txt not found: make data v2 first", file=sys.stderr)
             return 2
+        extra = [n for n in (x.strip() for x in args.extra_labels.split(",")) if n]
+        missing = [n for n in extra if not (args.data / n).exists()]
+        if missing:
+            print(f"label files not found in {args.data}: {missing}", file=sys.stderr)
+            return 2
         gpus = 1 if args.cpu else max(1, args.gpus)
         opts = train_overrides(args.data, args.out, args.epochs, args.lr, args.batch, args.workers,
                                not args.cpu, args.eval_every, args.pretrained or None, args.warmup_epochs,
-                               distributed=gpus > 1)
+                               distributed=gpus > 1, extra_labels=extra)
         latest = args.out / "latest.pdparams"
         if args.resume and latest.exists():
             opts.append(f"Global.checkpoints={latest.with_suffix('').resolve()}")

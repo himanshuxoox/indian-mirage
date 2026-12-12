@@ -84,6 +84,13 @@ v1.0 targets (Hindi + English, Devanagari + Latin):
 - [x] Phone configs now (X50 Pro, min width 160): tiny 960 + int8 recognizer **~240 ms** median, 13.8% (estimate from per-stage times); small 960 + int8 recognizer 375 ms, 12.97%
 - [ ] Same check on a budget phone (~₹10k), the v1.0 target. Rough stand-in: the X50 Pro limited to 2 threads takes 412 ms (tiny 960, min width 160); a real budget phone is likely slower
 
+**Phase 4: accuracy** (started 2026-12-12; target matched CER < 8%)
+
+- [x] Where the 13.8% comes from (tiny 960 + int8 recognizer): character mistakes inside lines that are read = 8.9 points, lines more than half wrong = 3.1, lines not found = 1.8
+- [ ] Track A round 3: synthetic data v2 + real cropped words from BSTD's train split (Hindi, English, Marathi; `scripts/prepare_bstd_rec.py`, `notebooks/phase4_track_a_r3_kaggle.ipynb`); epoch chosen on BSTD's test words, then scored on the test photos and on the phone
+
+Training data credit: BSTD (Bharat Scene Text Dataset, IIT Jodhpur, https://github.com/Bhashini-IITJ/BharatSceneTextDataset), photos from Wikimedia Commons under CC BY-SA 4.0; synthetic lines use Wikipedia text (CC BY-SA).
+
 Full roadmap: [docs/ROADMAP.md](docs/ROADMAP.md)
 
 ## Repo layout
