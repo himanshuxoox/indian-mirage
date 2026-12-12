@@ -81,7 +81,7 @@ class MainActivity : AppCompatActivity() {
 
     private val detectors = listOf("v6_small_det" to "PP-OCRv6 small", "v6_tiny_det" to "PP-OCRv6 tiny")
     private val sides = listOf(1280, 960, 736, 640)
-    private val precisions = listOf("" to "float32", "_w8" to "int8 weights")
+    private val precisions = listOf("" to "float32", "_w8" to "int8 weights", "_q8" to "int8 static (QDQ)")
     private val threadChoices = listOf(0, 1, 2, 4, 8)
     private val engines = listOf("CPU", "XNNPACK", "NNAPI")
     private val repeatChoices = listOf(5, 10, 20, 0)
