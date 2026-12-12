@@ -11,6 +11,8 @@ Run scripts/cache_detections.py once first. Then, for any recognizer:
 
     # a fine-tuned PaddleOCR recognizer (Track A), exported as an inference model folder
     python scripts/eval_fixed_det.py ... --recognizer paddle --rec-model-dir output/inference/rec_v2
+    # the same recognizer as ONNX (scripts/export_onnx.py), on ONNX Runtime, no Paddle
+    python scripts/eval_fixed_det.py ... --recognizer onnx --onnx-model models/onnx/track_a_rec.onnx --batch-size 6
 
 Writes results.csv and summary.json in the same format as baseline_paddleocr.py, plus
 crops.csv (one row per crop: what PaddleOCR read and what this recognizer read).
@@ -98,15 +100,16 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--cache", type=Path, default=Path("outputs/det_cache"))
     ap.add_argument("--labels", type=Path, required=True, help="folder with the <photo>.txt labels")
-    ap.add_argument("--recognizer", choices=["cached", "paddle", "crnn"], default="cached")
+    ap.add_argument("--recognizer", choices=["cached", "paddle", "crnn", "onnx"], default="cached")
+    ap.add_argument("--onnx-model", type=Path, help="recognizer .onnx from export_onnx.py (--recognizer onnx)")
     ap.add_argument("--crnn-model", type=Path, help="Track B checkpoint (--recognizer crnn)")
     ap.add_argument("--rec-model", default=PADDLE_REC_MODEL, help="PaddleOCR model name (--recognizer paddle)")
     ap.add_argument("--rec-model-dir", default=None, help="inference model folder of a fine-tuned PaddleOCR model")
     ap.add_argument("--device", default="cpu")
     ap.add_argument("--enable-mkldnn", action="store_true")
     ap.add_argument("--batch-size", type=int, default=None,
-                    help="default 6 for paddle (what PaddleOCR's pipeline uses), 1 for crnn (each crop on its own, "
-                         "as on a phone; padding in a batch changes a few CRNN readings)")
+                    help="default 6 for paddle (what PaddleOCR's pipeline uses), 1 for crnn and onnx (each crop "
+                         "on its own, as on a phone; padding in a batch changes a few readings)")
     ap.add_argument("--out-dir", type=Path, default=None, help="default outputs/fixed_det/<recognizer>")
     args = ap.parse_args(argv)
 
@@ -121,7 +124,7 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     recognize, name = None, "cached PaddleOCR texts"
     if args.batch_size is None:
-        args.batch_size = 1 if args.recognizer == "crnn" else 6
+        args.batch_size = 1 if args.recognizer in ("crnn", "onnx") else 6
     if args.recognizer == "paddle":
         recognize = PaddleRecognizer(args.rec_model, args.rec_model_dir, args.device,
                                      args.enable_mkldnn, args.batch_size)
@@ -132,9 +135,16 @@ def main(argv: Optional[list[str]] = None) -> int:
         from indian_mirage.crnn import CRNNRecognizer
         recognize = CRNNRecognizer(args.crnn_model, args.device, args.batch_size)
         name = recognize.name
+    elif args.recognizer == "onnx":
+        if not args.onnx_model:
+            ap.error("--recognizer onnx needs --onnx-model")
+        from indian_mirage.onnx_ocr import OnnxRecognizer
+        recognize = OnnxRecognizer(args.onnx_model, args.batch_size)
+        name = recognize.name
     out_dir = args.out_dir or Path("outputs/fixed_det") / (
         Path(args.rec_model_dir).name if args.rec_model_dir
-        else Path(args.crnn_model).stem if args.recognizer == "crnn" else args.recognizer)
+        else Path(args.crnn_model).stem if args.recognizer == "crnn"
+        else Path(args.onnx_model).stem if args.recognizer == "onnx" else args.recognizer)
 
     summary, same = eval_recognizer(args.cache, args.labels, recognize, name, out_dir,
                                     {"batch_size": args.batch_size, "device": args.device}, progress_every=10)

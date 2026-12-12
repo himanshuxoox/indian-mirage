@@ -18,7 +18,6 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.rint
 import kotlin.math.sqrt
 
 /*
@@ -107,8 +106,8 @@ fun detResize(img: Mat, limitSideLen: Int, limitType: String, maxSideLimit: Int 
         rh = (rh * ratio).toInt()
         rw = (rw * ratio).toInt()
     }
-    rh = max((rint(rh / 32.0) * 32).toInt(), 32)
-    rw = max((rint(rw / 32.0) * 32).toInt(), 32)
+    rh = max((Math.rint(rh / 32.0) * 32).toInt(), 32)
+    rw = max((Math.rint(rw / 32.0) * 32).toInt(), 32)
     if (rh == h && rw == w) return img
     val out = Mat()
     Imgproc.resize(img, out, Size(rw.toDouble(), rh.toDouble()))
@@ -216,8 +215,8 @@ fun dbBoxes(
         g2f.release()
         if (sside2 < minSize + 2) continue
         val ints = Array(4) { i ->
-            val x = max(0.0, min(rint(box[i][0].toDouble() * widthScale), srcW.toDouble()))
-            val y = max(0.0, min(rint(box[i][1].toDouble() * heightScale), srcH.toDouble()))
+            val x = max(0.0, min(Math.rint(box[i][0].toDouble() * widthScale), srcW.toDouble()))
+            val y = max(0.0, min(Math.rint(box[i][1].toDouble() * heightScale), srcH.toDouble()))
             intArrayOf(x.toInt(), y.toInt())
         }
         out.add(Pair(ints, score))

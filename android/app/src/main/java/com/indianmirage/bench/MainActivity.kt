@@ -3,8 +3,11 @@ package com.indianmirage.bench
 import ai.onnxruntime.OrtEnvironment
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Debug
@@ -32,6 +35,8 @@ import org.opencv.core.Scalar
 import org.opencv.core.Size
 import org.opencv.imgcodecs.Imgcodecs
 import org.opencv.imgproc.Imgproc
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.util.Locale
 import kotlin.concurrent.thread
@@ -42,6 +47,11 @@ import kotlin.math.min
  * Phase 3 benchmark screen: pick a photo, choose detector / size / model files / threads /
  * engine, run the whole pipeline on the phone and see per-stage times, boxes and text.
  * "Copy report" puts everything on the clipboard to paste into chat.
+ *
+ * "Test set" runs every photo in Android/data/com.indianmirage.bench/files/testset/ once
+ * (after one warm-up run) and writes files/results/<settings>.jsonl: one line per photo in
+ * the same format as scripts/eval_pipeline.py --save-json, so the phone can be scored and
+ * compared with Python (scripts/score_phone_results.py).
  */
 class MainActivity : AppCompatActivity() {
 
@@ -63,6 +73,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var pickButton: Button
     private lateinit var runButton: Button
     private lateinit var copyButton: Button
+    private lateinit var batchButton: Button
     private lateinit var imageView: ImageView
     private lateinit var reportView: TextView
     private lateinit var textView: TextView
@@ -90,6 +101,7 @@ class MainActivity : AppCompatActivity() {
         pickButton = findViewById(R.id.pickButton)
         runButton = findViewById(R.id.runButton)
         copyButton = findViewById(R.id.copyButton)
+        batchButton = findViewById(R.id.batchButton)
         imageView = findViewById(R.id.imageView)
         reportView = findViewById(R.id.reportView)
         textView = findViewById(R.id.textView)
@@ -108,7 +120,11 @@ class MainActivity : AppCompatActivity() {
         pickButton.setOnClickListener { picker.launch("image/*") }
         runButton.setOnClickListener { runBenchmark() }
         copyButton.setOnClickListener { copyReport() }
-        reportView.text = "1. Photo chuno  2. Settings  3. Run"
+        batchButton.setOnClickListener { runTestSet() }
+        getExternalFilesDir("testset")  // creates the folder so it can be filled over USB
+        getExternalFilesDir("results")
+        reportView.text = "1. Photo chuno  2. Settings  3. Run\n" +
+            "Ya photos ko Android/data/$packageName/files/testset/ mein daal ke 'Run test set' dabao."
     }
 
     private fun Spinner.fill(items: List<String>) {
@@ -122,6 +138,7 @@ class MainActivity : AppCompatActivity() {
         pickButton.isEnabled = !busy
         runButton.isEnabled = !busy
         copyButton.isEnabled = !busy
+        batchButton.isEnabled = !busy
     }
 
     private fun loadPhoto(uri: Uri) {
@@ -210,6 +227,135 @@ class MainActivity : AppCompatActivity() {
                     reportView.text = text
                     textView.text = first.lines.joinToString("\n")
                     imageView.setImageBitmap(bmp)
+                    setBusy(false)
+                }
+            } catch (e: Throwable) {
+                runOnUiThread {
+                    reportView.text = "Error: ${e.javaClass.simpleName}: ${e.message}"
+                    setBusy(false)
+                }
+            }
+        }
+    }
+
+    /** Battery temperature in °C (a rough sign of the phone heating up and slowing down). */
+    private fun batteryTempC(): Double {
+        val i = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return Double.NaN
+        val t = i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
+        return if (t == Int.MIN_VALUE) Double.NaN else t / 10.0
+    }
+
+    private fun finite(v: Double) = if (v.isFinite()) v else 0.0
+
+    /** One photo's result in the scripts/eval_pipeline.py --save-json format (plus size and decode time). */
+    private fun resultJson(name: String, img: Mat, r: OcrResult, decode: Double): JSONObject {
+        val boxes = JSONArray()
+        for (b in r.boxes) {
+            val pts = JSONArray()
+            for (pt in b.box) pts.put(JSONArray().put(pt[0]).put(pt[1]))
+            boxes.put(JSONObject().put("box", pts).put("text", b.text)
+                .put("score", finite(b.score.toDouble())).put("det_score", finite(b.detScore)))
+        }
+        val timing = JSONObject()
+        timing.put("decode_ms", Math.round(decode * 10) / 10.0)
+        for ((k, v) in r.timingMs) timing.put(k, Math.round(v * 10) / 10.0)
+        return JSONObject().put("file", name).put("width", img.cols()).put("height", img.rows())
+            .put("det_input", JSONArray().put(r.detInput[0]).put(r.detInput[1]))
+            .put("boxes", boxes).put("lines", JSONArray(r.lines)).put("text", r.lines.joinToString(" "))
+            .put("timing_ms", timing)
+    }
+
+    private fun percentile(values: List<Double>, q: Double): Double {
+        if (values.isEmpty()) return 0.0
+        val s = values.sorted()
+        val i = kotlin.math.ceil(q * s.size).toInt() - 1
+        return s[i.coerceIn(0, s.size - 1)]
+    }
+
+    private fun runTestSet() {
+        val dir = getExternalFilesDir("testset")
+        val files = dir?.listFiles { f ->
+            val n = f.name.lowercase(Locale.US)
+            f.isFile && (n.endsWith(".jpg") || n.endsWith(".jpeg") || n.endsWith(".png"))
+        }?.sortedBy { it.name } ?: emptyList()
+        if (files.isEmpty()) {
+            reportView.text = "Folder khaali hai: Android/data/$packageName/files/testset/\n" +
+                "Laptop se USB pe photos daalo (adb push ya Android Studio Device Explorer)."
+            return
+        }
+        val det = detectors[detSpinner.selectedItemPosition]
+        val side = sides[sideSpinner.selectedItemPosition]
+        val precision = precisions[precisionSpinner.selectedItemPosition]
+        val runOpts = RunOptions(threadChoices[threadSpinner.selectedItemPosition], engines[engineSpinner.selectedItemPosition])
+        val threadsTag = if (runOpts.threads == 0) "auto" else "${runOpts.threads}"
+        val tag = "${det.first}_${side}${precision.first}_t${threadsTag}_${runOpts.provider.lowercase(Locale.US)}"
+        setBusy(true)
+        reportView.text = "Test set: model load..."
+        thread {
+            try {
+                ensurePipeline(det.first, precision.first, runOpts)
+                val p = pipeline!!
+                val tempStart = batteryTempC()
+                val warm = Imgcodecs.imread(files[0].absolutePath, Imgcodecs.IMREAD_COLOR)
+                if (!warm.empty()) p.run(warm, side)
+                warm.release()
+                val keys = listOf("decode_ms", "det_ms", "det_model_ms", "crop_ms", "rec_ms", "rec_model_ms", "total_ms")
+                val stage = keys.associateWith { ArrayList<Double>() }
+                val boxCounts = ArrayList<Double>()
+                val charCounts = ArrayList<Double>()
+                var failed = 0
+                val outFile = File(getExternalFilesDir("results"), "$tag.jsonl")
+                val wall0 = System.nanoTime()
+                outFile.bufferedWriter(Charsets.UTF_8).use { w ->
+                    for ((i, f) in files.withIndex()) {
+                        val t0 = System.nanoTime()
+                        val img = Imgcodecs.imread(f.absolutePath, Imgcodecs.IMREAD_COLOR)
+                        val decode = (System.nanoTime() - t0) / 1e6
+                        if (img.empty()) { failed++; img.release(); continue }
+                        val r = p.run(img, side)
+                        w.write(resultJson(f.name, img, r, decode).toString())
+                        w.write("\n")
+                        img.release()
+                        stage.getValue("decode_ms").add(decode)
+                        for (k in keys.drop(1)) stage.getValue(k).add(r.timingMs[k] ?: 0.0)
+                        boxCounts.add(r.boxes.size.toDouble())
+                        charCounts.add(r.boxes.sumOf { it.text.length }.toDouble())
+                        val total = r.timingMs["total_ms"] ?: 0.0
+                        runOnUiThread { reportView.text = "Test set: ${i + 1}/${files.size}  ${f.name}  ${fmt(total)} ms" }
+                    }
+                }
+                val wallS = (System.nanoTime() - wall0) / 1e9
+                val tempEnd = batteryTempC()
+                val totals = stage.getValue("total_ms")
+                val half = totals.size / 2
+                val recModelSum = stage.getValue("rec_model_ms").sum()
+                val charSum = charCounts.sum()
+                val soc = if (Build.VERSION.SDK_INT >= 31) Build.SOC_MODEL else Build.HARDWARE
+                val sb = StringBuilder()
+                sb.append("Indian Mirage test-set run\n")
+                sb.append("Device: ${Build.MANUFACTURER} ${Build.MODEL}, SoC $soc, Android ${Build.VERSION.RELEASE}\n")
+                sb.append("Settings: ${det.second}, ${precision.second}, $side px; engine ${runOpts.provider}, threads $threadsTag\n")
+                sb.append("Photos: ${totals.size} (failed $failed), wall time ${fmt(wallS)} s, model load ${fmt(loadMs)} ms\n")
+                sb.append(String.format(Locale.US, "Battery: %.1f -> %.1f C\n", tempStart, tempEnd))
+                sb.append("Per photo (ms):      median      p90      max\n")
+                for (k in keys) {
+                    val v = stage.getValue(k)
+                    sb.append(String.format(Locale.US, "  %-12s %9.1f %8.1f %8.1f\n", k.removeSuffix("_ms"),
+                        median(v), percentile(v, 0.9), v.maxOrNull() ?: 0.0))
+                }
+                sb.append(String.format(Locale.US, "Median total, first half vs second half: %.1f vs %.1f ms\n",
+                    median(totals.subList(0, half)), median(totals.subList(half, totals.size))))
+                sb.append(String.format(Locale.US, "Boxes per photo: median %.0f; characters per photo: median %.0f\n",
+                    median(boxCounts), median(charCounts)))
+                sb.append(String.format(Locale.US, "Recognizer model time per 100 characters: %.1f ms\n",
+                    if (charSum > 0) recModelSum / charSum * 100 else 0.0))
+                sb.append("Results: Android/data/$packageName/files/results/$tag.jsonl")
+                val text = sb.toString()
+                File(getExternalFilesDir("results"), "${tag}_summary.txt").writeText(text + "\n", Charsets.UTF_8)
+                runOnUiThread {
+                    report = text
+                    reportView.text = text
+                    textView.text = ""
                     setBusy(false)
                 }
             } catch (e: Throwable) {

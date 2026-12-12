@@ -52,6 +52,13 @@
                 android:text="Copy" />
         </LinearLayout>
 
+        <Button
+            android:id="@+id/batchButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Run test set (folder)" />
+
         <TextView style="@style/BenchLabel" android:text="Detector" />
         <Spinner android:id="@+id/detSpinner" style="@style/BenchSpinner" />
 
