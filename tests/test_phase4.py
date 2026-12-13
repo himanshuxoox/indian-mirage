@@ -90,3 +90,26 @@ def test_track_a_extra_labels(tmp_path):
     assert main(["train", "--repo", str(repo), "--data", str(data), "--out", str(tmp_path / "o"),
                  "--extra-labels", "labels_bstd.txt", "--dry-run"]) == 0
     assert "labels_bstd.txt" in (tmp_path / "o" / "train_command.txt").read_text(encoding="utf-8")
+
+
+def test_track_a_no_concat_aug(tmp_path):
+    yaml = pytest.importorskip("yaml")
+    from track_a_paddle import CONFIG, main
+    repo, data = tmp_path / "repo", tmp_path / "data"
+    (repo / CONFIG).parent.mkdir(parents=True)
+    (repo / CONFIG).write_text(
+        "Global:\n  max_text_length: &max_text_length 25\n"
+        "Train:\n  dataset:\n    transforms:\n    - DecodeImage:\n        img_mode: BGR\n"
+        "    - RecConAug:\n        prob: 0.5\n        max_text_length: *max_text_length\n"
+        "    - RecAug: null\n", encoding="utf-8")
+    data.mkdir()
+    (data / "labels.txt").write_text("images/0.jpg\tक\n", encoding="utf-8")
+    assert main(["train", "--repo", str(repo), "--data", str(data), "--out", str(tmp_path / "o"),
+                 "--no-concat-aug", "--dry-run"]) == 0
+    new = tmp_path / "o" / "config_no_concat_aug.yml"
+    cfg = yaml.safe_load(new.read_text(encoding="utf-8"))
+    assert [list(t)[0] for t in cfg["Train"]["dataset"]["transforms"]] == ["DecodeImage", "RecAug"]
+    assert cfg["Global"]["max_text_length"] == 25
+    assert str(new.resolve()) in (tmp_path / "o" / "train_command.txt").read_text(encoding="utf-8")
+    assert main(["train", "--repo", str(repo), "--data", str(data), "--out", str(tmp_path / "p"), "--dry-run"]) == 0
+    assert f"-c {CONFIG}" in (tmp_path / "p" / "train_command.txt").read_text(encoding="utf-8")

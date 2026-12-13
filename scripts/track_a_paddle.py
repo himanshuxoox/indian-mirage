@@ -82,14 +82,26 @@ def train_overrides(data_dir: Path, out_dir: Path, epochs: int = 8, lr: float = 
     return opts
 
 
-def train_command(opts: list[str], gpus: int = 1, log_dir: Optional[Path] = None) -> list[str]:
+def train_command(opts: list[str], gpus: int = 1, log_dir: Optional[Path] = None, config: str = CONFIG) -> list[str]:
     """tools/train.py on one device, or under paddle.distributed.launch on GPUs 0..gpus-1."""
     if gpus <= 1:
-        return [sys.executable, "tools/train.py", "-c", CONFIG, "-o", *opts]
+        return [sys.executable, "tools/train.py", "-c", str(config), "-o", *opts]
     launch = [sys.executable, "-m", "paddle.distributed.launch", "--gpus", ",".join(str(i) for i in range(gpus))]
     if log_dir:
         launch += ["--log_dir", str(Path(log_dir).resolve())]
-    return [*launch, "tools/train.py", "-c", CONFIG, "-o", *opts]
+    return [*launch, "tools/train.py", "-c", str(config), "-o", *opts]
+
+
+def config_without_concat_aug(repo: Path, out_dir: Path) -> Path:
+    """A copy of CONFIG without RecConAug, which glues two training crops and their labels with no space
+    between them (with many short BSTD words, round 3 learned to drop spaces between words)."""
+    import yaml
+    config = yaml.safe_load((Path(repo) / CONFIG).read_text(encoding="utf-8"))
+    transforms = config["Train"]["dataset"]["transforms"]
+    config["Train"]["dataset"]["transforms"] = [t for t in transforms if "RecConAug" not in t]
+    path = Path(out_dir).resolve() / "config_no_concat_aug.yml"
+    path.write_text(yaml.safe_dump(config, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    return path
 
 
 def export_overrides(checkpoint: Path, inference_dir: Path, gpu: bool = False) -> list[str]:
@@ -142,6 +154,8 @@ def main(argv: Optional[list[str]] = None) -> int:
                     help="continue from OUT/latest (model, optimizer, epoch) if it exists, e.g. after a session restart")
     tr.add_argument("--extra-labels", default="",
                     help="comma-separated label files in --data to train on as well, e.g. labels_bstd.txt (Phase 4)")
+    tr.add_argument("--no-concat-aug", action="store_true",
+                    help="train without RecConAug (it joins two crops' labels without a space)")
     tr.add_argument("--cpu", action="store_true")
     tr.add_argument("--dry-run", action="store_true", help="print the command only")
     ex = sub.add_parser("export", help="export checkpoints to inference models")
@@ -176,7 +190,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         if args.resume and latest.exists():
             opts.append(f"Global.checkpoints={latest.with_suffix('').resolve()}")
             print(f"Resuming from {latest}")
-        cmd = train_command(opts, gpus, args.out / "launch_log")
+        config = config_without_concat_aug(repo, args.out) if args.no_concat_aug else CONFIG
+        cmd = train_command(opts, gpus, args.out / "launch_log", config)
         (args.out / "train_command.txt").write_text(" ".join(cmd) + "\n", encoding="utf-8")
         return 0 if args.dry_run else run(cmd, repo, log)
 
