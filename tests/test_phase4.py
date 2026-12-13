@@ -113,3 +113,16 @@ def test_track_a_no_concat_aug(tmp_path):
     assert str(new.resolve()) in (tmp_path / "o" / "train_command.txt").read_text(encoding="utf-8")
     assert main(["train", "--repo", str(repo), "--data", str(data), "--out", str(tmp_path / "p"), "--dry-run"]) == 0
     assert f"-c {CONFIG}" in (tmp_path / "p" / "train_command.txt").read_text(encoding="utf-8")
+
+
+def test_track_a_float_overrides_parse_as_numbers(tmp_path):
+    """PaddleOCR reads every -o value with yaml.load; PyYAML reads '5e-05' (no dot) as a string,
+    which crashed round 4's first run (TypeError: learning rate must be float)."""
+    yaml = pytest.importorskip("yaml")
+    from track_a_paddle import train_overrides
+    for lr, warmup in ((5e-5, 0.2), (1e-4, 0.3), (2e-6, 1e-5), (0.001, 1.0)):
+        opts = dict(o.split("=", 1) for o in train_overrides(tmp_path, tmp_path / "out", lr=lr, warmup_epochs=warmup))
+        got_lr = yaml.load(opts["Optimizer.lr.learning_rate"], Loader=yaml.Loader)
+        got_warmup = yaml.load(opts["Optimizer.lr.warmup_epoch"], Loader=yaml.Loader)
+        assert isinstance(got_lr, float) and got_lr == pytest.approx(lr), opts["Optimizer.lr.learning_rate"]
+        assert isinstance(got_warmup, float) and got_warmup == pytest.approx(warmup), opts["Optimizer.lr.warmup_epoch"]

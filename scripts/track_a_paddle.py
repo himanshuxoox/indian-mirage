@@ -45,6 +45,12 @@ PRETRAINED = ("https://paddle-model-ecology.bj.bcebos.com/paddlex/official_pretr
               "devanagari_PP-OCRv5_mobile_rec_pretrained.pdparams")
 
 
+def yaml_float(x: float) -> str:
+    """A float written so PaddleOCR's yaml.load reads it back as a float: PyYAML takes '5e-05' (no dot) for a string."""
+    text = f"{x:.12f}".rstrip("0")
+    return text + "0" if text.endswith(".") else text
+
+
 def train_overrides(data_dir: Path, out_dir: Path, epochs: int = 8, lr: float = 1e-4, batch: int = 48,
                     workers: int = 4, gpu: bool = True, eval_every: int = 2000,
                     pretrained: Optional[str] = PRETRAINED, warmup_epochs: float = 1.0,
@@ -65,8 +71,8 @@ def train_overrides(data_dir: Path, out_dir: Path, epochs: int = 8, lr: float = 
         "Global.save_epoch_step=1",
         f"Global.eval_batch_step=[0, {eval_every}]",
         "Global.print_batch_step=100",
-        f"Optimizer.lr.learning_rate={lr}",
-        f"Optimizer.lr.warmup_epoch={warmup_epochs}",
+        f"Optimizer.lr.learning_rate={yaml_float(lr)}",
+        f"Optimizer.lr.warmup_epoch={yaml_float(warmup_epochs)}",
         f"Train.dataset.data_dir={data_dir}",
         f"Train.dataset.label_file_list=[{', '.join(str(t) for t in train_lists)}]",
         f"Train.sampler.first_bs={batch}",
