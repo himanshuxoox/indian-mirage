@@ -87,7 +87,8 @@ v1.0 targets (Hindi + English, Devanagari + Latin):
 **Phase 4: accuracy** (started 2026-12-12; target matched CER < 8%)
 
 - [x] Where the 13.8% comes from (tiny 960 + int8 recognizer): character mistakes inside lines that are read = 8.9 points, lines more than half wrong = 3.1, lines not found = 1.8
-- [ ] Track A round 3: synthetic data v2 + real cropped words from BSTD's train split (Hindi, English, Marathi; `scripts/prepare_bstd_rec.py`, `notebooks/phase4_track_a_r3_kaggle.ipynb`); epoch chosen on BSTD's test words, then scored on the test photos and on the phone
+- [x] Track A round 3: synthetic data v2 + real cropped words from BSTD's train split (Hindi, English, Marathi; `scripts/prepare_bstd_rec.py`, `notebooks/phase4_track_a_r3_kaggle.ipynb`), epoch 4 kept on BSTD's test words. BSTD Hindi test CER 26.16% -> **15.30%** (word accuracy 49% -> 66%). Test photos, phone pipeline (tiny 960 + int8 recognizer, min width 160): **13.79% -> 13.11%** (95% interval of the gain 0.07-1.24 points; 57 photos better, 24 worse). Now the recognizer in the app (round 2 kept in `models/onnx_r2/`)
+- [ ] Next round: PaddleOCR's RecConAug glues two training crops and their labels without a space; with many short BSTD words round 3 writes ~90 fewer spaces (about 0.2 points)
 
 Training data credit: BSTD (Bharat Scene Text Dataset, IIT Jodhpur, https://github.com/Bhashini-IITJ/BharatSceneTextDataset), photos from Wikimedia Commons under CC BY-SA 4.0; synthetic lines use Wikipedia text (CC BY-SA).
 
